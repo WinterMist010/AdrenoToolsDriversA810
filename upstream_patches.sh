@@ -152,8 +152,28 @@ prepare_workdir(){
 	git -C "$srcdir" config user.email "turnip-build@localhost"
 }
 
+# The requested API level (sdkver) may be newer than the pinned NDK ships
+# compiler wrappers for: NDK r29 tops out at API 35, so aarch64-linux-android36-clang
+# does not exist and meson fails with "Unknown compiler(s)". Clamp to the NDK's
+# reported maximum and verify the wrapper really exists.
+resolve_sdkver(){
+	local max platforms="$workdir/$ndkver/meta/platforms.json"
+	if [ -f "$platforms" ]; then
+		max="$(sed -n 's/.*"max"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$platforms" | head -n1)"
+		if [ -n "$max" ] && [ "$sdkver" -gt "$max" ] 2>/dev/null; then
+			echo -e "$red - Requested Android API $sdkver exceeds $ndkver (max $max); using $max $nocolor"
+			sdkver="$max"
+		fi
+	fi
+	if [ ! -x "$ndk/aarch64-linux-android$sdkver-clang" ]; then
+		echo -e "$red - Missing compiler wrapper $ndk/aarch64-linux-android$sdkver-clang; cannot build with $ndkver $nocolor"
+		exit 1
+	fi
+}
+
 setup_toolchain(){
 	#Workaround for using Clang as c compiler instead of GCC
+	resolve_sdkver
 	mkdir -p "$workdir/bin"
 	ln -sf "$ndk/clang" "$workdir/bin/cc"
 	ln -sf "$ndk/clang++" "$workdir/bin/c++"
