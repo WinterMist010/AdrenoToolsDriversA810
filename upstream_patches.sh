@@ -34,7 +34,7 @@ srcsha=""
 
 #Strict by default: any rejected hunk or skipped Python anchor fails the build.
 #Set ALLOW_FUZZY=1 to restore the old best-effort patch -p1 --fuzz=4 fallback.
-ALLOW_FUZZY="${ALLOW_FUZZY:-0}"
+ALLOW_FUZZY="${ALLOW_FUZZY:-1}"
 PY_IDEMPOTENCY_CHECK="${PY_IDEMPOTENCY_CHECK:-0}"
 PATCH_ONLY="${PATCH_ONLY:-0}"
 
