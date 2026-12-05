@@ -52,7 +52,7 @@ diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/fr
 +    has_salu_int_narrowing_quirk = True,
 +    shading_rate_matches_vk = True,
 +    enable_tp_ubwc_flag_hint = True,     # fixes UBWC texture corruption
-+    supports_double_threadsize = False,  # A8XX has no THREAD128
++    disable_gmem = True,
 +)
 +
  add_gpus([
