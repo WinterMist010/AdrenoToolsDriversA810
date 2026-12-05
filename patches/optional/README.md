@@ -1,20 +1,23 @@
 # patches/optional
 
-Opt-in scripts that are **not** applied by `turnip_builder_new.sh`,
+Opt-in patches that are **not** applied by `turnip_builder_new.sh`,
 `upstream_patches.sh` or `build_local.sh`. They are here so they can be tested
 without changing the default release builds.
 
-To enable one, copy it into `patches/base/` (or `patches/sync2/` for the `-U`
-sync artifact) before building:
+To enable one, copy it into the relevant applied directory (usually
+`patches/base/` for `-U` or `patches/fork/` for `-N`) before building:
 
 ```bash
-cp patches/optional/perf-kgsl-pwr-constraint.py patches/base/
+cp patches/optional/a810-alt-tiling.py patches/base/
 ```
 
-Both scripts are anchored and warn + skip on drift, so a copy that no longer
-matches the tree is a no-op rather than a build failure.
+The Python scripts are anchored and fail their builder's strict check on drift
+(the builder treats a skipped anchor as an error by default).
 
-| Script | What it does | Why it is opt-in |
+| Script / patch | What it does | Why it is opt-in |
 |---|---|---|
-| `perf-kgsl-pwr-constraint.py` | Adds `KGSL_CONTEXT_PWR_CONSTRAINT` and issues `KGSL_PROP_PWR_CONSTRAINT`/`PWR_MAX` per draw context, asking KGSL for the top GPU power level (from Vauzi-17's perf variant). | It is a clock/power override: real FPS in bursty emulator frames, but it costs battery life and raises thermals. Not appropriate as a default for a driver people run on phones. |
-| `a810-alt-tiling.py` | A/B toggle for the A810 `tile_align_*` values: current `64x32` vs Vauzi-17's blob values `32x16`. `num_ccu` is left alone on purpose (see the script). Run it again to flip back. | Changing the tile size moves the tile-space partitioning on a 576 KiB-GMEM part, so it needs on-device measurement. Changing `num_ccu` on its own would overflow the cache layout, which the build now rejects. |
+| `0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch` | Reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it. | Other A8XX trees dropped this after it broke the Linux driver on some A840 devices. Do not enable without device testing. |
+| `a810-alt-tiling.py` | A/B toggle for the A810 `tile_align_*` values (`64x32` vs `32x16`). | Changing tile size on a 576 KiB-GMEM part needs on-device measurement. |
+
+The rest of the performance set (`54`–`66` and `perf-kgsl-pwr-constraint.py`)
+ships in `patches/base` and is applied by the default `-U` build.

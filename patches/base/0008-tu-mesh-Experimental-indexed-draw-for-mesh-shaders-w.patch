@@ -78,7 +78,7 @@ index e2ba44e..5db4ace 100644
  
     /* The compute state overwrote part of the fragment shader state. */
     tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
-    tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, cmd->state.program.fs_state);
+    tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, cmd->state.program->fs_state);
  
 -   if (args) {
 +   if (ms->mesh.indexed) {

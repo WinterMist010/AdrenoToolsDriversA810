@@ -5,37 +5,73 @@ green='\033[0;32m'
 red='\033[0;31m'
 nocolor='\033[0m'
 deps="git meson ninja patchelf unzip curl pip python3 flex bison zip glslang glslangValidator"
-workdir="$(pwd)/turnip_workdir"
+MESON_MIN_VER="1.7.0"
+
+#Pinned, tested fork commit (new-a810, 26.3.0-devel).  Do not float on the
+#branch tip for releases: override only for a deliberate test.
+PINNED_FORK_REPO="https://github.com/WinterMist010/mist-mesa-unified.git"
+PINNED_FORK_REF="65ea0568d4c3e497d85942dc30b5cfe4b214e1f2"
+
+#Optional positional arguments: [workdir] [fork_ref] [patch_set] [release_tag]
+workdir="${1:-$(pwd)/turnip_workdir}"
 base_workdir="$(pwd)"
-magiskdir="$workdir/turnip_module"
 ndkver="android-ndk-r29"
 ndk="$workdir/$ndkver/toolchains/llvm/prebuilt/linux-x86_64/bin"
-sdkver="34"
-mesasrc="https://github.com/WinterMist010/mist-mesa-unified.git"
+sdkver="36"
+mesasrc="${MESA_FORK_REPO:-$PINNED_FORK_REPO}"
 srcfolder="mesa"
+srcdir="$workdir/$srcfolder"
 
-#Patch layout, patches/sync is shared with the upstream builder:
-#  patches/sync/*.patch - extra patches for the "sync" build (same files as the upstream builder)
-#  patches/sync/*.py    - python patches for the "sync" build (run after the patches above)
-#  patches/fork/*.patch - patches only for this fork builder (optional, skipped if missing)
-#  patches/fork/*.py    - python patches only for this fork builder (optional, skipped if missing)
+MESA_FORK_REF="${2:-${MESA_FORK_REF:-$PINNED_FORK_REF}}"
+PATCH_SET="${3:-${PATCH_SET:-fork}}"
+BUILD_VERSION="${BUILD_VERSION:-$(date +%Y%m%d)}"
+RELEASE_TAG="${4:-${RELEASE_TAG:-$BUILD_VERSION}}"
+
+vk_driver_version=""
+mesaver=""
+srcsha=""
+
+ALLOW_FUZZY="${ALLOW_FUZZY:-0}"
+PY_IDEMPOTENCY_CHECK="${PY_IDEMPOTENCY_CHECK:-0}"
+PATCH_ONLY="${PATCH_ONLY:-0}"
+
+#Patch layout: the fork branch carries the A8XX device configs in-tree.
+#  patches/fork/*.patch - extra patches only for this fork builder
+#  patches/fork/*.py    - python patches for this fork builder (after the patches)
 patchdir="$base_workdir/patches"
 
 clear
 
+# Files copied into both patch sets must stay byte-identical, otherwise the
+# two builders silently diverge.
+check_fork_parity(){
+	local f base
+	for f in "$patchdir"/fork/*; do
+		[ -e "$f" ] || continue
+		base="$patchdir/base/$(basename "$f")"
+		if [ -e "$base" ] && ! cmp -s "$f" "$base"; then
+			echo -e "$red patches/fork/$(basename "$f") differs from patches/base; sync them first $nocolor"
+			exit 1
+		fi
+	done
+}
+
 #There are 4 functions here, simply comment to disable.
-#You can insert your own function and make a pull request.
 run_all(){
 	echo "====== Begin building TU V$BUILD_VERSION! ======"
 	echo "Current directory: $base_workdir"
-	check_deps
+	if [ "$PATCH_ONLY" != "1" ]; then
+		check_deps
+	fi
 	prepare_workdir
-	# 
-	# $2 - escaped branch name (used for install prefix), $3 - patch subdirs under patches/ (space separated)
-	# $4 - output zip name (without .zip)
-	build_lib_for_android new-a810 new-a810 "fork" Turnip-A81X-V$BUILD_VERSION
-	build_lib_for_android new-a810 new-a810-patched "fork sync" Turnip-A81X-sync-V$BUILD_VERSION
-	#build_lib_for_android gen8-yuck
+	if [ "$PATCH_ONLY" != "1" ]; then
+		setup_toolchain
+	fi
+	check_fork_parity
+	# $1 - variant id (build dir / install prefix), $2 - patch subdirs (space separated)
+	# $3 - output zip name (without .zip), $4 - name in meta.json
+	build_lib_for_android a810 "$PATCH_SET" "Turnip-A81X-V$BUILD_VERSION" "Turnip-New-A810-V$BUILD_VERSION"
+
 }
 
 check_deps(){
@@ -51,6 +87,8 @@ check_deps(){
 				fi;
 			done
 
+		ensure_meson || exit 1
+
 		if [ "$deps_missing" == "1" ]
 			then echo "Please install missing dependencies" && exit 1
 		fi
@@ -59,70 +97,71 @@ check_deps(){
 		pip install mako &> /dev/null
 }
 
+ensure_meson(){
+	local installed lowest
+	if command -v meson >/dev/null 2>&1; then
+		installed="$(meson --version 2>/dev/null || echo 0.0.0)"
+	else
+		installed=""
+	fi
+	lowest="$(printf '%s\n%s\n' "${installed:-0.0.0}" "$MESON_MIN_VER" | sort -V | head -n1)" || true
+	if [ "$lowest" = "$MESON_MIN_VER" ]; then
+		return 0
+	fi
+	echo -e "$red - meson too old/missing (${installed:-none}), need >= $MESON_MIN_VER. Upgrading via pip... $nocolor"
+	pip install --user --upgrade "meson>=$MESON_MIN_VER" 2>/dev/null \
+		|| pip3 install --user --upgrade "meson>=$MESON_MIN_VER" 2>/dev/null \
+		|| pip install --break-system-packages --upgrade "meson>=$MESON_MIN_VER" 2>/dev/null \
+		|| pip3 install --break-system-packages --upgrade "meson>=$MESON_MIN_VER" 2>/dev/null \
+		|| true
+	export PATH="$HOME/.local/bin:$PATH"
+	hash -r 2>/dev/null || true
+	if command -v meson >/dev/null 2>&1; then
+		installed="$(meson --version 2>/dev/null || echo 0.0.0)"
+	else
+		if python3 -m meson --version >/dev/null 2>&1; then
+			installed="$(python3 -m meson --version 2>/dev/null || echo 0.0.0)"
+		else
+			installed="0.0.0"
+		fi
+	fi
+	lowest="$(printf '%s\n%s\n' "$installed" "$MESON_MIN_VER" | sort -V | head -n1)" || true
+	if [ "$lowest" = "$MESON_MIN_VER" ]; then
+		echo -e "$green - meson $installed found $nocolor"
+		return 0
+	fi
+	echo -e "$red - Failed to upgrade meson to >= $MESON_MIN_VER. $nocolor"
+	return 1
+}
+
 prepare_workdir(){
 	echo "Preparing work directory ..." $'\n'
-		mkdir -p "$workdir" && cd "$_"
+		mkdir -p "$workdir" && cd "$workdir"
 
-	echo "Downloading android-ndk from google server ..." $'\n'
-		curl https://dl.google.com/android/repository/"$ndkver"-linux.zip --output "$ndkver"-linux.zip &> /dev/null
-	echo "Exracting android-ndk ..." $'\n'
-		unzip "$ndkver"-linux.zip &> /dev/null
-
-	echo "Downloading mesa source ..." $'\n'
-		git clone $mesasrc --depth=1 --no-single-branch $srcfolder
-		cd $srcfolder
-}
-
-apply_patch() {
-	echo "Applying patch $1"
-	if ! git apply --check "$1"; then
-			echo "Failed to apply $1!"
-			exit 1
-		fi
-    	git apply "$1"
-}
-
-# $1 - python patch script. Executed from the mesa source tree.
-apply_python_patch() {
-	local p="$1"
-	echo "Applying python patch $(basename "$p")"
-	if ! python3 "$p"; then
-		echo -e "$red Python patch $(basename "$p") failed! $nocolor" && exit 1
-	fi
-}
-
-# $1 - subdir of patches/ ("sync" is shared with the upstream builder, "fork" is only for this one)
-# python patches are globbed last so they run after the regular patches in a subdir
-apply_patch_dir() {
-	local dir="$patchdir/$1"
-	for p in "$dir"/*.patch "$dir"/*.diff "$dir"/*.py; do
-		[ -e "$p" ] || continue
-		if [[ "$p" == *.py ]]; then
-			apply_python_patch "$p"
+	if [ "$PATCH_ONLY" != "1" ]; then
+		if [ ! -d "$ndkver" ]; then
+			echo "Downloading android-ndk from google server ..." $'\n'
+				curl https://dl.google.com/android/repository/"$ndkver"-linux.zip --output "$ndkver"-linux.zip &> /dev/null
+			echo "Exracting android-ndk ..." $'\n'
+				unzip "$ndkver"-linux.zip &> /dev/null
 		else
-			apply_patch "$p"
+			echo "Reusing existing $ndkver ..."
 		fi
-	done
+	fi
+
+	if [ -d "$srcdir/.git" ]; then
+		echo "Updating mesa fork ..." $'\n'
+			git -C "$srcdir" fetch origin
+	else
+		echo "Downloading mesa fork ..." $'\n'
+			#Blobless, full history: a SHA pin must be checkout-able.
+			git clone --filter=blob:none --no-checkout "$mesasrc" "$srcdir"
+	fi
+	git -C "$srcdir" config user.name "turnip-build"
+	git -C "$srcdir" config user.email "turnip-build@localhost"
 }
 
-# $1 - real branch, $2 - escaped branch name, $3 - patch subdirs under patches/ (space separated), $4 - output zip name (without .zip)
-build_lib_for_android(){
-	echo "==== Building Mesa on $1 branch ===="
-	git checkout --force origin/$1
-	#Patches can add files, drop leftovers from the previous build (but keep the build dir)
-	git clean -fdq -e build-android-aarch64
-	for pset in $3; do
-		apply_patch_dir "$pset"
-	done
-	if [[ " $3 " == *" sync "* ]]; then
-		meta_name="Turnip-New-A810-sync-V$BUILD_VERSION"
-	else
-		meta_name="Turnip-New-A810-V$BUILD_VERSION"
-	fi
-	zipname="$4"
-	echo "Pushing TU_VERSION..."
-	echo "#define TUGEN8_DRV_VERSION \"v$BUILD_VERSION\"" > ./src/freedreno/vulkan/tu_version.h
-	#Workaround for using Clang as c compiler instead of GCC
+setup_toolchain(){
 	mkdir -p "$workdir/bin"
 	ln -sf "$ndk/clang" "$workdir/bin/cc"
 	ln -sf "$ndk/clang++" "$workdir/bin/c++"
@@ -135,6 +174,129 @@ build_lib_for_android(){
 	export OBJDUMP=llvm-objdump
 	export OBJCOPY=llvm-objcopy
 	export LDFLAGS="-fuse-ld=lld"
+}
+
+apply_patch() {
+	echo "Applying patch $1"
+	if ! git apply --check "$1"; then
+		echo -e "$red Failed to apply $1! $nocolor"
+		if [ "$ALLOW_FUZZY" != "1" ]; then
+			exit 1
+		fi
+		patch -p1 -N --fuzz=4 --no-backup-if-mismatch < "$1" || true
+		return 0
+	fi
+	git apply "$1"
+}
+
+# $1 - python patch script. Executed from the mesa source tree.
+apply_python_patch() {
+	local p="$1"
+	local out rc
+	echo "Applying python patch $(basename "$p")"
+	set +e
+	out="$(python3 "$p" 2>&1)"
+	rc=$?
+	set -e
+	printf '%s\n' "$out"
+	if [ $rc -ne 0 ]; then
+		echo -e "$red Python patch $(basename "$p") failed! $nocolor" && exit 1
+	fi
+	if [ "$ALLOW_FUZZY" != "1" ] && printf '%s\n' "$out" | grep -qiE '(^|[^a-z])(warning|skipped|not found|anchor matched|expected one)'; then
+		echo -e "$red Python patch $(basename "$p") skipped an anchor; failing (set ALLOW_FUZZY=1 to ignore) $nocolor"
+		exit 1
+	fi
+	if [ -n "$(git status --porcelain)" ]; then
+		git add -A
+		git commit -q -m "Apply $(basename "$p") (python)"
+	fi
+}
+
+# $1 - subdir of patches/
+# python patches are globbed last so they run after the regular patches in a subdir
+apply_patch_dir() {
+	local dir="$patchdir/$1"
+	for p in "$dir"/*.patch "$dir"/*.diff "$dir"/*.py; do
+		[ -e "$p" ] || continue
+		local stem="${p%.*}"
+		if [[ "$p" != *.py && ( -e "$stem.py" || -e "$stem.diff" ) ]]; then
+			echo -e "$red Both ${stem}.patch and ${stem}.py/diff exist in patches/$1; refusing to double-apply $nocolor"
+			exit 1
+		fi
+		if [[ "$p" == *.py ]]; then
+			apply_python_patch "$p"
+			if [ "$PY_IDEMPOTENCY_CHECK" = "1" ] && [ -z "$(git status --porcelain)" ]; then
+				python3 "$p" >/dev/null || {
+					echo -e "$red Python patch $(basename "$p") is not idempotent (non-zero exit) $nocolor"
+					exit 1
+				}
+				if [ -n "$(git status --porcelain)" ]; then
+					echo -e "$red Python patch $(basename "$p") is not idempotent (changed files on rerun) $nocolor"
+					exit 1
+				fi
+			fi
+		else
+			apply_patch "$p"
+		fi
+	done
+}
+
+derive_versions() {
+	local complete major minor patch
+	mesaver="$(cat VERSION 2>/dev/null || echo unknown)"
+	srcsha="$(git rev-parse --short HEAD)"
+	patch="$(sed -n 's/^#define VK_HEADER_VERSION \([0-9][0-9]*\).*/\1/p' include/vulkan/vulkan_core.h | head -n1)"
+	complete="$(grep -m1 '^#define VK_HEADER_VERSION_COMPLETE' include/vulkan/vulkan_core.h || true)"
+	major="$(printf '%s' "$complete" | sed -E 's/.*VK_MAKE_API_VERSION\([^,]+, ([0-9]+), ([0-9]+),.*/\1/')"
+	minor="$(printf '%s' "$complete" | sed -E 's/.*VK_MAKE_API_VERSION\([^,]+, ([0-9]+), ([0-9]+),.*/\2/')"
+	if [ -z "$major" ] || [ -z "$minor" ] || [ -z "$patch" ]; then
+		echo -e "$red Cannot derive the Vulkan version from include/vulkan/vulkan_core.h $nocolor"
+		exit 1
+	fi
+	vk_driver_version="Vulkan $major.$minor.$patch"
+	echo "Mesa $mesaver @ $srcsha, $vk_driver_version"
+	if [ -n "${GITHUB_ENV:-}" ]; then
+		{
+			echo "MESA_VERSION=$mesaver"
+			echo "MESA_COMMIT=$srcsha"
+			echo "VULKAN=${vk_driver_version#Vulkan }"
+		} >> "$GITHUB_ENV"
+	fi
+}
+
+# $1 - variant id, $2 - patch subdirs under patches/ (space separated), $3 - output zip name (without .zip)
+build_lib_for_android(){
+	local variant="$1" patchsets="$2" zipname="$3"
+	local ref
+	echo "==== Building Mesa on $MESA_FORK_REF ===="
+	cd "$srcdir"
+	if git rev-parse --verify -q "origin/$MESA_FORK_REF" >/dev/null; then
+		ref="origin/$MESA_FORK_REF"
+	else
+		ref="$MESA_FORK_REF"
+	fi
+	git checkout --force --detach "$ref"
+	#Patches can add files, drop leftovers from the previous build (but keep the build dir)
+	git clean -fdq -e build-android-aarch64
+
+	derive_versions
+
+	for pset in $patchsets; do
+		apply_patch_dir "$pset"
+	done
+
+	if [ "$PATCH_ONLY" = "1" ]; then
+		echo -e "$green Patch-only run complete; stopping before the build. $nocolor"
+		return 0
+	fi
+
+	if [[ " $patchsets " == *" sync "* ]]; then
+		meta_name="Turnip-New-A810-sync-V$BUILD_VERSION"
+	else
+		meta_name="Turnip-New-A810-V$BUILD_VERSION"
+	fi
+	echo "Pushing TU_VERSION..."
+	echo "#define TUGEN8_DRV_VERSION \"v$BUILD_VERSION\"" > ./src/freedreno/vulkan/tu_version.h
 
 	echo "Generating build files ..." $'\n'
 		cat <<EOF >"android-aarch64.txt"
@@ -171,48 +333,49 @@ EOF
 		meson setup build-android-aarch64 \
 			--cross-file "android-aarch64.txt" \
 			--native-file "native.txt" \
-			--prefix /tmp/turnip-$2 \
+			--prefix "/tmp/turnip-$variant" \
 			-Dbuildtype=release \
 			-Dstrip=true \
 			-Dplatforms=android \
 			-Dvideo-codecs= \
-			-Dplatform-sdk-version="$sdkver" \
 			-Dandroid-stub=true \
 			-Dgallium-drivers= \
 			-Dvulkan-drivers=freedreno \
 			-Dvulkan-beta=true \
 			-Dfreedreno-kmds=kgsl \
 			-Degl=disabled \
-			-Dplatform-sdk-version=36 \
+			-Dplatform-sdk-version="$sdkver" \
 			-Dandroid-libbacktrace=disabled \
 			--reconfigure
 
 	echo "Compiling build files ..." $'\n'
 		ninja -C build-android-aarch64 install
 
-	if ! [ -a /tmp/turnip-$2/lib/libvulkan_freedreno.so ]; then
+	if ! [ -f "/tmp/turnip-$variant/lib/libvulkan_freedreno.so" ]; then
 		echo -e "$red Build failed! $nocolor" && exit 1
 	fi
 	echo "Making the archive"
-	cd /tmp/turnip-$2/lib
+	cd "/tmp/turnip-$variant/lib"
 	cat <<EOF >"meta.json"
 {
   "schemaVersion": 1,
   "name": "$meta_name",
-  "description": "Better A810/812 support. Built from $1 branch. Rebase to mesa 26.3.0",
+  "description": "Better A810/812 support. Built from the mist-mesa-unified fork at $MESA_FORK_REF (Mesa $mesaver, $srcsha).",
   "author": "whitebelyash, WinterMist010",
   "packageVersion": "1",
   "vendor": "Mesa",
-  "driverVersion": "Vulkan 1.4.363",
+  "driverVersion": "$vk_driver_version",
   "minApi": 28,
   "libraryName": "libvulkan_freedreno.so"
 }
 EOF
-zip /tmp/$zipname.zip libvulkan_freedreno.so meta.json
-cd -
-if ! [ -a /tmp/$zipname.zip ]; then
-	echo -e "$red Failed to pack the archive! $nocolor"
-fi
+	rm -f "/tmp/$zipname.zip"
+	zip "/tmp/$zipname.zip" libvulkan_freedreno.so meta.json
+	cd - >/dev/null
+	if ! [ -f "/tmp/$zipname.zip" ]; then
+		echo -e "$red Failed to pack the archive! $nocolor" && exit 1
+	fi
+	echo -e "$green Done: /tmp/$zipname.zip $nocolor"
 }
 
 run_all

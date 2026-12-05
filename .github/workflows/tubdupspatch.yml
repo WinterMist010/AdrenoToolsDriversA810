@@ -4,36 +4,62 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to build'
+        description: 'Version to build (release tag tu_v<version>)'
         required: true
         type: string
       changes:
         description: 'Optional release highlights (Markdown). Overrides .github/release-notes/changes.md'
         required: false
         type: string
+      mesa_ref:
+        description: 'Mesa commit/tag/branch (default: pinned compile-tested SHA)'
+        required: false
+        type: string
+      patch_set:
+        description: 'Patch directory under patches/ (default: base)'
+        required: false
+        type: string
+        default: base
+      release:
+        description: 'Publish a GitHub release (uncheck for artifacts only)'
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
+concurrency:
+  group: turnip-upstream-${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
-  start_building_turnip:
+  build:
     runs-on: ubuntu-24.04
     env:
       BUILD_VERSION: ${{ inputs.version }}
+      MESA_REF: ${{ inputs.mesa_ref }}
+      PATCH_SET: ${{ inputs.patch_set }}
     steps:
     - name: Checkout repo
       uses: actions/checkout@v4
       with:
-        # full history + tags so the release notes can list commits since the
-        # previous release (see .github/scripts/generate-release-notes.sh)
         fetch-depth: 0
+
+    - name: Reject an existing release tag
+      if: inputs.release
+      run: |
+        if git rev-parse -q --verify "refs/tags/tu_v${{ inputs.version }}" >/dev/null; then
+          echo "::error::tag tu_v${{ inputs.version }} already exists; pick a new version"
+          exit 1
+        fi
 
     - name: Prepare environment
       run: |
         sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
         sudo apt update
         sudo apt install build-essential flex bison glslang-tools
-        sudo apt install meson 
+        sudo apt install meson
 
     - name: Ensure meson >= 1.7.0
       run: |
@@ -48,16 +74,25 @@ jobs:
       env:
         VARIANT: upstream
         RELEASE_CHANGES: ${{ inputs.changes }}
-        # upstream_patches.sh builds a main and a "-sync" (patches/sync2) artifact
-        ARTIFACTS: /tmp/Turnip-A81X-V${{ inputs.version }}.zip /tmp/Turnip-A81X-sync-V${{ inputs.version }}.zip
+        ARTIFACTS: /tmp/Turnip-A81X-V${{ inputs.version }}.zip
       run: bash .github/scripts/generate-release-notes.sh "$GITHUB_WORKSPACE/release-notes.md"
 
+    - name: Upload build artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: Turnip-A81X-V${{ inputs.version }}
+        if-no-files-found: error
+        retention-days: 30
+        path: |
+          /tmp/Turnip-A81X-V${{ inputs.version }}.zip
+          release-notes.md
+
     - name: Release "turnip"
-      uses: softprops/action-gh-release@v1
+      if: inputs.release
+      uses: softprops/action-gh-release@v2
       with:
         body_path: release-notes.md
         tag_name: tu_v${{ inputs.version }}
         name: Turnip A81X V${{ inputs.version }}
         files: |
            /tmp/Turnip-A81X-V${{ inputs.version }}.zip
-           /tmp/Turnip-A81X-sync-V${{ inputs.version }}.zip

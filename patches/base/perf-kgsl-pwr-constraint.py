@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # From: Vauzi-17 (perf-variant idea), adapted
-"""OPT-IN: pin the KGSL context to the GPU's maximum power level (PWR_MAX).
+"""Pin the KGSL context to the GPU's maximum power level (PWR_MAX).
 
 The default KGSL devfreq governor ramps GPU frequency based on load, which on
 short, bursty emulator frames can leave performance on the table. This script
@@ -10,10 +10,8 @@ context is created, asking the kernel for the highest GPU power level while the
 context is alive.
 
 Costs battery life and raises thermals (it is a clock/power override, not a
-correctness fix), which is why this ships under patches/optional/ and is NOT
-applied by either builder. To enable it:
-
-    cp patches/optional/perf-kgsl-pwr-constraint.py patches/base/
+correctness fix). It ships in `patches/base` and is applied by the `-U`
+builder; remove this file from the patch set for a build without it.
 
 Every edit is anchored and the script warns + skips on drift, so it can never
 break a build it does not belong to. Runs from the Mesa source root.

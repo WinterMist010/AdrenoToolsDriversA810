@@ -12,8 +12,9 @@
 
   Keep it short and user-facing: a handful of bullets describing what actually
   changed. Per-patch explanations are generated automatically in the
-  "Patches applied" section, and the commit log is generated in "Changelog", so
-  do not repeat them here - link to them instead.
+  "Patches applied" section, the optional/experimental list is generated from
+  patches/optional, and the commit log is generated in "Changelog", so do not
+  repeat them here - link to them instead.
 
   Suggested shape:
 

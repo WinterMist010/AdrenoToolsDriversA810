@@ -16,64 +16,52 @@ The build variant is carried in the release version as a **suffix** — e.g. `tu
 
 | Suffix | Builder | Source | Mesa base | Use it? |
 |:------:|---------|--------|-----------|:-------:|
-| **`-N`** | `turnip_builder_new.sh` | `new-a810` branch of [mist-mesa-unified](https://github.com/WinterMist010/mist-mesa-unified) — a fork of whitebelyash's **`turnip/gen8`** | **Mesa 26.3.0** | ✅ best A810/812 support |
-| **`-U`** | `upstream_patches.sh` | [upstream Mesa](https://gitlab.freedesktop.org/mesa/mesa) + `patches/base` | **Mesa 27.0.0 or newest upstream** | ✅ closest to Mesa |
-| **`-M`** / anything else | legacy `turnip_builder.sh` | old `turnip/gen8` | out of date | ❌ legacy, ignore |
+| **`-N`** | `turnip_builder_new.sh` | pinned `new-a810` commit of [mist-mesa-unified](https://github.com/WinterMist010/mist-mesa-unified) — whitebelyash's **`turnip/gen8`** tree | **Mesa 26.3.0 (pinned)** | ✅ stable 26.3 variant |
+| **`-U`** | `upstream_patches.sh` | [upstream Mesa](https://gitlab.freedesktop.org/mesa/mesa) + `patches/base` | **Mesa 27.0.0-devel, pinned SHA** | ✅ primary build / closest to Mesa |
+| **`-M`** / anything else | legacy, no longer built | old `turnip/gen8` | out of date | ❌ legacy, ignore |
 
 ### `-N` — the `new-a810` build (recommended for Adreno 810/812)
 
-Built by `turnip_builder_new.sh` from the **`new-a810`** branch of
+Built by `turnip_builder_new.sh` from a **pinned commit** of the **`new-a810`** branch of
 [mist-mesa-unified](https://github.com/WinterMist010/mist-mesa-unified).
 
 **`new-a810` is not some random branch:** it is whitebelyash's **`turnip/gen8`** Turnip tree,
 rebased onto **Mesa 26.3.0**, with the custom A810/812 (and wider A8XX) device configs and
-workarounds living directly in the branch. Two artifacts are produced:
+workarounds living directly in the branch. One artifact is produced:
+`Turnip-A81X-V<version>.zip`. The old `-sync` artifact is gone; the KGSL sync fixes it carried were
+merged upstream (MR 44838).
 
-- `Turnip-A81X-V<version>.zip` — the main build.
-- `Turnip-A81X-sync-V<version>.zip` — the same branch with the timeline-sync patches from
-  `patches/sync` added on top. ⚠️ **On `-N` this is a performance regression in most titles** — the
-  timeline/KGSL sync rework is slower than the stock syncobj path on this tree, so use the plain build
-  unless you specifically need timeline sync (mainly Zink, see below).
+The branch has not yet been rebased onto Mesa 26.3.1; the builder pins a tested commit so a release
+cannot silently float. Rebasing the external fork is tracked as a follow-up.
 
 ### `-U` — upstream Mesa + patches
 
-Built by `upstream_patches.sh` from **upstream Mesa** — currently the **Mesa 27.0.0** development
-cycle, or whatever is newest — with the patches in `patches/base` applied on top. This is the build
-to use if you want to track upstream as closely as possible.
+Built by `upstream_patches.sh` from **upstream Mesa** — the **Mesa 27.0.0-devel** cycle pinned to a
+compile-tested commit (`8d2f221fb675…` by default) — with the patches in `patches/base` applied on
+top. This is the build to use if you want to track upstream as closely as possible.
 
-Two artifacts are produced:
-
-- `Turnip-A81X-V<version>.zip` — the main build.
-- `Turnip-A81X-sync-V<version>.zip` — the same build with the KGSL sync fixes from `patches/sync2`
-  added on top. Unlike the `-N` sync build this is a **straight performance win** rather than a
-  rework, and it is the better choice for **DXVK 2.5 and newer** (see below).
+One artifact is produced: `Turnip-A81X-V<version>.zip`. `patches/sync2` (the old `-U -sync`
+artifact) was merged upstream by MR 44838 and has been removed.
 
 ### `-M` / anything else — legacy (do not use)
 
-Any other suffix (including `-M`) comes from the **old** `turnip_builder.sh`
-(`turnip_builder_haks.sh` for the "haks" experiments) and is **out of date**. It builds the older
-`turnip/gen8` tree without the current fixes — safe to ignore.
+Any other suffix (including `-M`) comes from the **old** `legacy/turnip_builder.sh`
+(`legacy/turnip_builder_haks.sh` for the "haks" experiments) and is **out of date**. It builds the
+older `turnip/gen8` tree without the current fixes — safe to ignore.
 
-### The `-sync` artifacts — `-N` vs `-U`
+### The `-sync` artifacts are gone
 
-Both builders emit a second `.zip` with a `-sync` suffix, but they are **not the same thing** and they
-behave in opposite ways:
+Both builders used to emit a second `.zip` with a `-sync` suffix. That stack has been retired:
 
-| Artifact | Patches | Effect |
-|----------|---------|--------|
-| `-N` `Turnip-A81X-sync-*.zip` | `patches/sync` — the timeline/KGSL sync rework (Mesa MR !39751) plus fixes | ❌ **Performance regression.** Timeline sync is slower than the stock syncobj path on the `-N` tree in most titles; only use it if you specifically need timeline sync (mainly Zink). |
-| `-U` `Turnip-A81X-sync-*.zip` | `patches/sync2` — small fixes to the **existing** KGSL syncobj path | ✅ **Straight win.** Correctness/perf fixes rather than a rework, so they do not suffer from the `-N` regression and they **improve performance for DXVK 2.5 and newer**. |
-
-In short:
-
-- **`-N`:** use the plain `Turnip-A81X-V<version>.zip` — the `-sync` build is a regression here.
-- **`-U`:** the `-sync` build is the better pick, especially with **DXVK 2.5+**, because it benefits from
-  the sync fixes without the `-N` downsides.
+- The `-U` `patches/sync2` fixes were merged upstream (MR 44838), so the default `-U` build already
+  has them.
+- The `-N` timeline-sync rework was slower than the stock syncobj path and was never device-tested
+  across the A8XX family, so it is no longer built.
 
 ## Supported GPUs (-U)
 
 - **Adreno 8XX:** 840, 840 (8 Elite Gen 5V version), 830, 829, 825, 812 (untested — expected to behave like an overclocked 810),
-  810.
+  810. Upstream `main` now owns the A812 and A825 entries; the A810 tuning is still applied on top.
 - **Adreno 7XX:** 710 to 750.
 - **Adreno 6XX:** whatever upstream Turnip supports.
 
@@ -108,18 +96,25 @@ upstream, but may also have more bugs.
   - `TU_SYSMEM_RELAX_WFI=false` — restore the upstream full WFI on A8XX sysmem subpass-slice
     waits (the default uses `CP_WAIT_FOR_ME`).
   - `TU_DRAW_STATE_SKIP_IDENTICAL=false` — always re-emit dynamic draw state.
+  - `TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL=false` — always re-emit pipeline draw-state groups.
+  - `TU_DESC_SETS_SKIP_IDENTICAL=false` — always re-emit graphics descriptor-set state.
+  - `TU_AT_GMEM_TILE_OVERHEAD=0` — disable the per-tile GMEM term in the autotuner.
   - `TU_IR3_SCHED_LOWER_LIVE=false` — restore the upstream ir3 scheduling order.
   - `TU_LRZ_PRESERVE_FS_SIDEEFFECTS=true` — **opt-in** (off by default): keep LRZ across
     fragment-shader depth-write/side-effect draws instead of invalidating it for the pass.
     Can misrender when depth direction is genuinely unknown.
-  - `TU_KGSL_IB_CACHE=0` — disable the retired A8XX command-stream cache. It is on by default:
-    reusing IB storage instead of unbinding/freeing it avoids GPU context invalidation during
-    long sessions.
+  - `FD_DEV_FEATURES=disable_concurrent_binning=0` — re-enable concurrent binning on A8XX. It is
+    off by default because the IMR workloads these parts usually run do not benefit and it has
+    caused hangs.
   - `TU_IR3_SHUFFLE_BROADCAST=1` — **opt-in**: lower a uniform `subgroupShuffle` index to a
     broadcast instead of a loop over every relative offset.
-- `-sync` artifacts are **not** interchangeable between build suffixes: on `-N` the sync build (timeline
-  sync) regresses performance in most titles, while on `-U` the sync build (KGSL syncobj fixes) is a win —
-  best with **DXVK 2.5 and above**. Choose per build suffix; see *Which download do I want?*.
+- The retired IB-cache patch (`0012-…`) lives in `patches/optional/`. Other A8XX trees dropped it
+  after it broke the Linux driver on some A840 devices; do not enable it without device testing.
+- The KGSL PWR_MAX constraint (`perf-kgsl-pwr-constraint.py`) ships in `patches/base` and is applied
+  by default. It trades battery life/thermals for peak clocks; build locally without it if that is
+  not what you want for a specific device.
+- `63`–`66` also ship in `patches/base` and are gated by the env knobs above. Set the boolean knobs
+  to `false` to restore upstream behaviour without rebuilding.
 
 ### Per-GPU property overrides (`FD_DEV_FEATURES`)
 
@@ -146,22 +141,26 @@ Run from the repository root; both scripts download the Android NDK and Mesa sou
 `turnip_workdir/` and write `.zip` packages to `/tmp/`.
 
 - **`-N` fork build:** `bash ./turnip_builder_new.sh`
+  - Pin a fork commit with `MESA_FORK_REF=<sha>` (the default is a tested `new-a810` commit).
 - **`-U` upstream build:** `bash ./upstream_patches.sh`
-  - Pin a source ref for reproducible builds, e.g.
+  - `MESA_REF` defaults to a tested Mesa SHA; override it only for a deliberate test, e.g.
     `MESA_REF=<tag-or-sha> BUILD_VERSION=12 bash ./upstream_patches.sh`
+  - Patch application is strict by default: a rejected hunk or a skipped Python anchor fails the
+    build. `ALLOW_FUZZY=1` restores the old best-effort behavior for local experiments only.
 
-> The legacy `turnip_builder.sh` / `turnip_builder_haks.sh` are kept only for historical builds and
-> are **out of date** — use the two scripts above instead.
+> The old builders now live under `legacy/` and are kept only for historical builds; they are
+> **out of date** — use `upstream_patches.sh` or `turnip_builder_new.sh`.
 
 ## Releases and release notes
 
 Releases are tagged `tu_v<version>` (the build suffix, e.g. `-N` / `-U`, is part
-of the version string). The GitHub release body is generated by
+of the version string). The release workflows reject a tag that already exists and run one build per
+version via a concurrency group. The GitHub release body is generated by
 `.github/scripts/generate-release-notes.sh`, which the build workflows run, and
 it includes:
 
 - the **patches applied** by that builder, with a one-line explanation for each
-  (plus the sync stack and, for `-N`, the equivalent branch stack),
+  (plus the optional/experimental list and, for `-N`, the equivalent branch stack),
 - the **commits to `main` since the previous release**,
 - the downloadable artifact names, sizes and **SHA-256 checksums**.
 

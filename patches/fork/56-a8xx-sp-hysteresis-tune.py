@@ -30,8 +30,7 @@ DEVICES = "src/freedreno/common/freedreno_devices.py"
 MARKER = "hp.sp_ps_hysteresis"
 
 DEV_INFO_OLD = "      uint32_t vsc_unknown_0d08;\n"
-DEV_INFO_NEW = (
-    "      uint32_t vsc_unknown_0d08;\n"
+DEV_INFO_FIELDS = (
     "\n"
     "      /* Shader Processor hysteresis thresholds. 0 = driver default. */\n"
     "      uint32_t sp_ps_hysteresis;\n"
@@ -41,6 +40,10 @@ DEV_INFO_NEW = (
     "      uint32_t sp_ds_hysteresis;\n"
     "      uint32_t sp_gs_hysteresis;\n"
 )
+DEV_INFO_NEW = DEV_INFO_OLD + DEV_INFO_FIELDS
+# The new-a810 fork predates the vsc_unknown_0d08 prop; anchor after the last
+# existing props field instead of failing.
+DEV_INFO_FALLBACK = "      uint32_t max_storage_buffer_range_bytes;\n"
 
 BLOCK_RE = re.compile(
     r"   if \(CHIP >= A8XX\) \{\n"
@@ -94,9 +97,14 @@ def main():
 
     # 1. GPU props
     if "uint32_t sp_ps_hysteresis;" not in dev_info:
-        if dev_info.count(DEV_INFO_OLD) != 1:
-            return warn(f"dev_info anchor matched {dev_info.count(DEV_INFO_OLD)}x (want 1)")
-        dev_info = dev_info.replace(DEV_INFO_OLD, DEV_INFO_NEW, 1)
+        if dev_info.count(DEV_INFO_OLD) == 1:
+            dev_info = dev_info.replace(DEV_INFO_OLD, DEV_INFO_NEW, 1)
+        elif dev_info.count(DEV_INFO_FALLBACK) == 1:
+            dev_info = dev_info.replace(
+                DEV_INFO_FALLBACK, DEV_INFO_FALLBACK + DEV_INFO_FIELDS, 1)
+        else:
+            return warn(f"dev_info anchor matched {dev_info.count(DEV_INFO_OLD)}x "
+                        f"and fallback {dev_info.count(DEV_INFO_FALLBACK)}x (want 1)")
 
     # 2. Emit from props (works with or without 55-a8xx-sp-hysteresis-gs-hs-ds.py)
     matches = BLOCK_RE.findall(cmd_buf)

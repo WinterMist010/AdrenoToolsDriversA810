@@ -26,7 +26,7 @@ tiny-GMEM parts change behaviour:
   * gmem_tile_overhead_bytes (default 0 = upstream): fixed per-tile
     CP/VSC cost in bytes, scaled by the pass' actual tile count and
     layer/view count. a8xx_810 activates the 8192 value sketched
-    (commented out) by 0000-a8xx.patch.
+    (commented out) by 0000-a8xx-device-config.patch.
   * gmem_margin_percent (100, or 0 = unset, means upstream): blunt
     uniform margin on the GMEM estimate, for quick on-device sweeps.
     a8xx_810 sets the neutral 100; the sketched 135 can be tried with
@@ -37,7 +37,7 @@ Env TU_AT_GMEM_TILE_OVERHEAD (bytes) overrides the tile-overhead prop
 upstream behaviour with the default props.
 
 The A810 defaults go into the a8xx_810 GPUProps block from
-0000-a8xx.patch. While 0000's A810-entry rework hunk is drifted (the
+0000-a8xx-device-config.patch. While 0000's A810-entry rework hunk is drifted (the
 a8xx_810 template is defined but not referenced by any add_gpus()), the
 props are additionally set in the live inline GPUProps of the A810/812
 entry, so the default is effective in both the current and the repaired
@@ -148,12 +148,12 @@ INCLUDE_NEW = (
 )
 
 A810_ANCHOR_PREFIX = "enable_tp_ubwc_flag_hint"
-# 0000-a8xx.patch ships these autotune hints commented out; activate them.
+# 0000-a8xx-device-config.patch ships these autotune hints commented out; activate them.
 A810_HINT_TILE = "    #autotune_gmem_tile_overhead_bytes = 8192,\n"
 A810_HINT_MARGIN = "    #autotune_gmem_margin_percent = 135,\n"
 A810_TILE_LINES = (
     "    # Autotune: per-tile CP/VSC overhead charged to GMEM mode (bytes),\n"
-    "    # activates the sketch from 0000-a8xx.patch. Tune with\n"
+    "    # activates the sketch from 0000-a8xx-device-config.patch. Tune with\n"
     "    # TU_AT_GMEM_TILE_OVERHEAD on-device before changing.\n"
     "    gmem_tile_overhead_bytes = 8192,"
 )
@@ -248,7 +248,7 @@ def main():
     autotune = autotune.replace(CALL_OLD, CALL_NEW, 1)
 
     # 6. A810/812 defaults inside the a8xx_810 GPUProps block: activate the
-    #    autotune hints that 0000-a8xx.patch ships commented out. Setting
+    #    autotune hints that 0000-a8xx-device-config.patch ships commented out. Setting
     #    them (even to neutral values) also makes them FD_DEV_FEATURES
     #    tunable, because the generator only emits overrides for props
     #    used by at least one GPUProps().

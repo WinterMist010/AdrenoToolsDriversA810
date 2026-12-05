@@ -7,39 +7,57 @@ nocolor='\033[0m'
 deps="git meson ninja patchelf unzip curl pip python3 flex bison zip glslang glslangValidator"
 # Upstream Mesa (main / Mesa 27 devel) needs a meson newer than many distros ship (e.g. 1.5.x).
 MESON_MIN_VER="1.7.0"
-workdir="$(pwd)/turnip_workdir"
+
+#Pinned, compile-tested Mesa commit.  Do not float on main for releases:
+#override only for a deliberate test, e.g. MESA_REF=main ./upstream_patches.sh
+PINNED_MESA_REF="8d2f221fb675f26970e3b22b6d65bec5a3ef4e1d"
+
+#Optional positional arguments: [workdir] [mesa_ref] [patch_set] [release_tag]
+workdir="${1:-$(pwd)/turnip_workdir}"
 base_workdir="$(pwd)"
 ndkver="android-ndk-r29"
 ndk="$workdir/$ndkver/toolchains/llvm/prebuilt/linux-x86_64/bin"
-sdkver="34"
+sdkver="36"
 mesasrc="https://gitlab.freedesktop.org/mesa/mesa"
 srcfolder="mesa"
 srcdir="$workdir/$srcfolder"
 
-#What to build on: a branch (main), a tag (mesa-26.3.0) or a commit SHA.
-#Pin it for reproducible builds, e.g.: MESA_REF=<sha> BUILD_VERSION=12 ./build.sh
-MESA_REF="${MESA_REF:-main}"
+MESA_REF="${2:-${MESA_REF:-$PINNED_MESA_REF}}"
+PATCH_SET="${3:-${PATCH_SET:-base}}"
 BUILD_VERSION="${BUILD_VERSION:-$(date +%Y%m%d)}"
-#Only informational (goes into meta.json), bump when upstream's Vulkan version moves
-vk_driver_version="Vulkan 1.4.368"
+RELEASE_TAG="${4:-${RELEASE_TAG:-$BUILD_VERSION}}"
+
+#Filled in after the Mesa checkout from include/vulkan/vulkan_core.h and VERSION.
+vk_driver_version=""
+mesaver=""
+srcsha=""
+
+#Strict by default: any rejected hunk or skipped Python anchor fails the build.
+#Set ALLOW_FUZZY=1 to restore the old best-effort patch -p1 --fuzz=4 fallback.
+ALLOW_FUZZY="${ALLOW_FUZZY:-0}"
+PY_IDEMPOTENCY_CHECK="${PY_IDEMPOTENCY_CHECK:-0}"
+PATCH_ONLY="${PATCH_ONLY:-0}"
 
 #Patch layout (git format-patch output, plain diffs, or python scripts):
 #  patches/base/*.patch  - A8XX patches, applied to every build
 #  patches/base/*.py     - python patches, run after the patches above
-#  patches/sync2/*.patch - extra patches, only applied to the "sync" build
-#  patches/sync2/*.py    - extra python patches, only applied to the "sync" build
-#                          (the old patches/sync folder is no longer applied)
+#  patches/*             - select another directory with PATCH_SET=...
+#The old patches/sync2 stack was merged upstream (MR 44838), so -U no longer
+#produces a -sync artifact.
 #There are 3 steps here, simply comment to disable.
 run_all(){
 	echo "====== Begin building TU V$BUILD_VERSION! ======"
 	echo "Current directory: $base_workdir"
-	check_deps
+	if [ "$PATCH_ONLY" != "1" ]; then
+		check_deps
+	fi
 	prepare_workdir
-	setup_toolchain
+	if [ "$PATCH_ONLY" != "1" ]; then
+		setup_toolchain
+	fi
 	# $1 - variant id (build dir / install prefix), $2 - patch subdirs to apply (space separated)
 	# $3 - output zip name (without .zip), $4 - name in meta.json
-	build_lib_for_android a810 "base" "Turnip-A81X-V$BUILD_VERSION" "Turnip-New-A810-V$BUILD_VERSION"
-	build_lib_for_android a810-sync "base sync2" "Turnip-A81X-sync-V$BUILD_VERSION" "Turnip-New-A810-sync-V$BUILD_VERSION"
+	build_lib_for_android a810 "$PATCH_SET" "Turnip-A81X-V$BUILD_VERSION" "Turnip-New-A810-V$BUILD_VERSION"
 }
 
 check_deps(){
@@ -113,7 +131,7 @@ prepare_workdir(){
 	echo "Preparing work directory ..." $'\n'
 		mkdir -p "$workdir" && cd "$workdir"
 
-	if ! [ -d "$ndkver" ]; then
+	if [ "$PATCH_ONLY" != "1" ] && ! [ -d "$ndkver" ]; then
 		echo "Downloading android-ndk from google server ..." $'\n'
 			curl https://dl.google.com/android/repository/"$ndkver"-linux.zip --output "$ndkver"-linux.zip &> /dev/null
 		echo "Exracting android-ndk ..." $'\n'
@@ -150,10 +168,16 @@ setup_toolchain(){
 	export LDFLAGS="-fuse-ld=lld"
 }
 
-# $1 - patch file. Fuzzy fallback for patches that drifted against current Mesa.
-# Hunks that still fail are listed (and skipped), the rest is committed so later git am calls see a clean tree.
+# $1 - patch file. Strict: a rejected hunk aborts the build.  ALLOW_FUZZY=1
+# keeps the old best-effort behavior (fuzz, list and delete rejects).
 fuzzy_apply() {
 	local p="$1"
+	if [ "$ALLOW_FUZZY" != "1" ]; then
+		echo -e "$red Strict patch apply failed for $(basename "$p"). $nocolor"
+		echo -e "$red Rebase the patch (or rerun with ALLOW_FUZZY=1 for a best-effort build). $nocolor"
+		return 1
+	fi
+	echo -e "$red WARNING applying $(basename "$p") with fuzz; hunks may be silently skipped $nocolor"
 	patch -p1 -N --fuzz=4 --no-backup-if-mismatch < "$p" || true
 	if [ -n "$(find . -name '*.rej' -not -path './.git/*')" ]; then
 		echo -e "$red Rejected hunks from $(basename "$p"):$nocolor"
@@ -170,9 +194,21 @@ fuzzy_apply() {
 # Any changes the script makes are committed so later git am calls see a clean tree.
 apply_python_patch() {
 	local p="$1"
+	local out rc
 	echo "Applying python patch $(basename "$p")"
-	if ! python3 "$p"; then
+	set +e
+	out="$(python3 "$p" 2>&1)"
+	rc=$?
+	set -e
+	printf '%s\n' "$out"
+	if [ $rc -ne 0 ]; then
 		echo -e "$red Python patch $(basename "$p") failed! $nocolor" && exit 1
+	fi
+	# The scripts warn + skip on anchor drift; in the default strict mode that
+	# is a build failure, not a silent omission.
+	if [ "$ALLOW_FUZZY" != "1" ] && printf '%s\n' "$out" | grep -qiE '(^|[^a-z])(warning|skipped|not found|anchor matched|expected one)'; then
+		echo -e "$red Python patch $(basename "$p") skipped an anchor; failing (set ALLOW_FUZZY=1 to ignore) $nocolor"
+		exit 1
 	fi
 	if [ -n "$(git status --porcelain)" ]; then
 		git add -A
@@ -187,15 +223,38 @@ apply_patch_dir() {
 	#python patches are globbed last so they run after the regular patches in a subdir
 	for p in "$dir"/*.patch "$dir"/*.diff "$dir"/*.py; do
 		[ -e "$p" ] || continue
+		#Refuse a same-stem .patch/.py pair: applying both is a double-apply bug.
+		local stem="${p%.*}"
+		if [[ "$p" != *.py && ( -e "$stem.py" || -e "$stem.diff" ) ]]; then
+			echo -e "$red Both ${stem}.patch and ${stem}.py/diff exist in patches/$1; refusing to double-apply $nocolor"
+			exit 1
+		fi
 		if [[ "$p" == *.py ]]; then
 			apply_python_patch "$p"
+			if [ "$PY_IDEMPOTENCY_CHECK" = "1" ] && [ -z "$(git status --porcelain)" ]; then
+				echo "Checking python patch $(basename "$p") is idempotent ..."
+				python3 "$p" >/dev/null || {
+					echo -e "$red Python patch $(basename "$p") is not idempotent (non-zero exit) $nocolor"
+					exit 1
+				}
+				if [ -n "$(git status --porcelain)" ]; then
+					echo -e "$red Python patch $(basename "$p") is not idempotent (changed files on rerun) $nocolor"
+					exit 1
+				fi
+			fi
 		else
 			echo "Applying $1/$(basename "$p")"
 			if head -n1 "$p" | grep -qE '^From[ :]'; then
 				#format-patch output, keeps authorship when it applies cleanly
-				if ! git am --3way --quiet "$p"; then
+				local am_args=(--quiet)
+				# 3-way merge is a best-effort fallback and only opt-in.
+				if [ "$ALLOW_FUZZY" = "1" ]; then
+					echo -e "$red WARNING using git am --3way for $(basename "$p") $nocolor"
+					am_args+=(--3way)
+				fi
+				if ! git am "${am_args[@]}" "$p"; then
 					git am --abort || true
-					echo -e "$red git am failed for $p, falling back to fuzzy patch $nocolor"
+					echo -e "$red git am failed for $p $nocolor"
 					fuzzy_apply "$p"
 				fi
 			else
@@ -208,6 +267,31 @@ apply_patch_dir() {
 	echo "Applied $count patch(es) from patches/$1"
 }
 
+# Derive the Vulkan and Mesa version strings from the checked out tree so
+# meta.json and the release notes cannot drift from the actual source.
+derive_versions() {
+	local complete major minor patch
+	mesaver="$(cat VERSION 2>/dev/null || echo unknown)"
+	srcsha="$(git rev-parse --short HEAD)"
+	patch="$(sed -n 's/^#define VK_HEADER_VERSION \([0-9][0-9]*\).*/\1/p' include/vulkan/vulkan_core.h | head -n1)"
+	complete="$(grep -m1 '^#define VK_HEADER_VERSION_COMPLETE' include/vulkan/vulkan_core.h || true)"
+	major="$(printf '%s' "$complete" | sed -E 's/.*VK_MAKE_API_VERSION\([^,]+, ([0-9]+), ([0-9]+),.*/\1/')"
+	minor="$(printf '%s' "$complete" | sed -E 's/.*VK_MAKE_API_VERSION\([^,]+, ([0-9]+), ([0-9]+),.*/\2/')"
+	if [ -z "$major" ] || [ -z "$minor" ] || [ -z "$patch" ]; then
+		echo -e "$red Cannot derive the Vulkan version from include/vulkan/vulkan_core.h $nocolor"
+		exit 1
+	fi
+	vk_driver_version="Vulkan $major.$minor.$patch"
+	echo "Mesa $mesaver @ $srcsha, $vk_driver_version"
+	if [ -n "${GITHUB_ENV:-}" ]; then
+		{
+			echo "MESA_VERSION=$mesaver"
+			echo "MESA_COMMIT=$srcsha"
+			echo "MESA_REF=$MESA_REF"
+			echo "VULKAN=${vk_driver_version#Vulkan }"
+		} >> "$GITHUB_ENV"
+	fi
+}
 
 # $1 - variant id, $2 - patch subdirs (space separated), $3 - output zip name (without .zip), $4 - name in meta.json
 build_lib_for_android(){
@@ -226,14 +310,16 @@ build_lib_for_android(){
 	git checkout --force --detach "$ref"
 	git clean -fdq
 
-	local mesaver srcsha
-	mesaver="$(cat VERSION 2>/dev/null || echo unknown)"
-	srcsha="$(git rev-parse --short HEAD)"
-	echo "Mesa $mesaver @ $srcsha"
+	derive_versions
 
 	for pset in $patchsets; do
 		apply_patch_dir "$pset"
 	done
+
+	if [ "$PATCH_ONLY" = "1" ]; then
+		echo -e "$green Patch-only run complete; stopping before the build. $nocolor"
+		return 0
+	fi
 
 	#Only matters if your patches reference tu_version.h, upstream doesn't have it
 	echo "Pushing TU_VERSION..."
@@ -285,7 +371,7 @@ EOF
 			-Dvulkan-beta=true \
 			-Dfreedreno-kmds=kgsl \
 			-Degl=disabled \
-			-Dplatform-sdk-version=36 \
+			-Dplatform-sdk-version="$sdkver" \
 			-Dandroid-libbacktrace=disabled \
 			--reconfigure
 

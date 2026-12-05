@@ -498,7 +498,7 @@ index ca6e287e..c0ae61a4 100644
 +   struct tu_descriptor_state *descriptors =
 +      tu_get_descriptors_state(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
 +   tu_emit_cs_consts<CHIP>(cmd, cs, shader, descriptors);
-+   tu6_emit_dynamic_offset(cs, shader->variant, shader, &cmd->state.program);
++   tu6_emit_dynamic_offset(cs, shader->variant, shader, cmd->state.program);
 +   tu6_emit_bindless_bases<CHIP>(cmd, cs, descriptors, true);
 +}
 +
@@ -671,7 +671,7 @@ index ca6e287e..c0ae61a4 100644
 +
 +   /* The compute state overwrote part of the fragment shader state. */
 +   tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
-+   tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, cmd->state.program.fs_state);
++   tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, cmd->state.program->fs_state);
 +
 +   if (args) {
 +      tu_cs_emit_pkt7(cs, CP_DRAW_INDIRECT_MULTI, 6);
@@ -914,7 +914,7 @@ index 14c38d7f..2c4691e3 100644
 -   struct tu_shader *shaders[MESA_SHADER_STAGES];
 +   struct tu_shader *shaders[MESA_SHADER_MESH_STAGES];
  
-    struct tu_program_state program;
+    const struct tu_program_state *program;
  
 @@ -615,6 +616,12 @@ struct tu_cmd_state
     bool fdm_custom_resolve_subsampled;
@@ -2215,9 +2215,8 @@ diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipel
 index b9a1ec9c..aade8dcc 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
 +++ b/src/freedreno/vulkan/tu_pipeline.cc
-@@ -53,6 +53,17 @@ emit_load_state(struct tu_cs *cs, unsigned opcode, enum a6xx_state_type st,
-    tu_cs_emit_qw(cs, offset | (base << 28));
- }
+@@ -56,5 +56,16 @@
+ #define TU_MAX_PRELOAD_COMBINED_SAMPLERS_PER_STAGE 16
  
 +/* Task and mesh shaders run as compute dispatches during the draw, so their
 + * descriptors are not prefetched with the graphics stages.
@@ -2416,7 +2415,7 @@ index 0787cd83..344fda7a 100644
  /* Returns whether we can speculatively access through a Vulkan descriptor.
   * Used for SSBO/UBO accesses, where vtn produces
   * vulkan_resource_index/load_vulkan_descriptor. See build_bindless() for the
-@@ -1605,6 +1646,20 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
+@@ -1605,8 +1646,22 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
        }
     }
  
@@ -2436,7 +2435,9 @@ index 0787cd83..344fda7a 100644
 +
     ir3_const_alloc(const_allocs, IR3_CONST_ALLOC_INLINE_UNIFORM_ADDRS, ldgk_consts, 1);
  
-    if (dev->physical_device->compiler_options.enable_ssbo_emulation) {
+    if (dev->physical_device->compiler_options.enable_ssbo_emulation ||
+        (dev->physical_device->compiler_options.enable_texel_buffer_emulation &&
+         !dev->compiler->info->props.has_resbase)) {
 @@ -1637,6 +1692,9 @@ tu_lower_io(nir_shader *shader, struct tu_device *dev,
        progress |= nir_shader_intrinsics_pass(shader, lower_inline_ubo,
                                                 nir_metadata_none,

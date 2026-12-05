@@ -1,5 +1,10 @@
 # Windows "Mark of the Web" metadata that sneaks in when files are copied/downloaded on Windows
 *:Zone.Identifier
+*Zone.Identifier
+
+# Python bytecode from the patch scripts
+__pycache__/
+*.pyc
 
 # Local build workspace (the Android NDK + Mesa source are downloaded here)
 /turnip_workdir/
@@ -15,3 +20,6 @@ build_local.sh
 .secrets
 .env.local
 .env.production
+
+# Kilo
+.kilo/

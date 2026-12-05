@@ -24,6 +24,8 @@
 #                     one that exists is listed with its size and SHA-256.
 #   MESA_VERSION      Optional Mesa version string, e.g. 26.3.0.
 #   MESA_COMMIT       Optional Mesa source commit (short sha).
+#   VULKAN            Optional Vulkan version, e.g. 1.4.368. The builders
+#                     export this from include/vulkan/vulkan_core.h.
 #   BUILD_DATE        Optional build date (defaults to today, UTC).
 #
 set -uo pipefail
@@ -38,6 +40,7 @@ RELEASE_PREV_TAG="${RELEASE_PREV_TAG:-}"
 ARTIFACTS="${ARTIFACTS:-}"
 MESA_VERSION="${MESA_VERSION:-}"
 MESA_COMMIT="${MESA_COMMIT:-}"
+VULKAN="${VULKAN:-}"
 BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%d)}"
 OUT="${1:-$repo_root/release-notes.md}"
 CHANGES_FILE="$repo_root/.github/release-notes/changes.md"
@@ -45,22 +48,14 @@ CHANGES_FILE="$repo_root/.github/release-notes/changes.md"
 # ---------------------------------------------------------------------------
 # Patch catalogue: file name -> what the patch does (with credit).
 #
-# Keep this in sync with patches/base and patches/sync. Every file a builder can
+# Keep this in sync with patches/base, patches/fork and patches/optional. Every file a builder can
 # apply should have an entry, otherwise the "Patches applied" section lists it
 # with no explanation. Values may span multiple lines.
 # ---------------------------------------------------------------------------
 declare -A DESC=(
   # --- patches/base - applied to upstream Mesa by upstream_patches.sh ------
-  ["0000-a8xx.patch"]="One \`git format-patch\` bundle that carries the whole A8XX bring-up stack (15 commits rebased onto the current Mesa base). It contains:
-- DECK_EMU: advertise as a Steam Deck / AMD RADV VANGOGH (vendor 0x1002) so titles that refuse an unknown GPU still start - \`TU_DEBUG=deck_emu\`
-- \`disable_gmem\` GPU property and the plumbing to force system-memory rendering
-- drm-shim support for Adreno (host-side tooling)
-- A825 enablement and A8XX family device-config updates
-- A810 / A812 device configs: VPC and CCU sizing, depth-CCU fraction, A825/829 offset fixes
-- A8XX workarounds (A810/A812/A825/A829/A830): custom resolve kept, FDM per-layer and forced per-sample interpolation off, ir3 UBO-promotion range coalescing, A812 treated like A810
-- \`TU_DEBUG=nocb\` enforced by default (concurrent binning off)
-- \`vsc_unknown_0d08\` GPU property (A810 blob traces emit \`VSC_UNKNOWN_0D08=1\`)
-(whitebelyash, DVD, Karmjit Mahil / Igalia, WinterMist010)"
+  ["0000-a8xx-device-config.patch"]="A8XX device table: a8xx_810 group (blob-sized sysmem/GMEM VPC and CCU caches, 576 KiB layout validation), A810/A812 KGSL chip IDs, A829 cache tuning, and A8XX defaults such as disable_concurrent_binning. GMEM size is taken from upstream's A6xxGPUInfo argument, not duplicated in props. (whitebelyash, DVD, WinterMist010)"
+  ["0000-a8xx-tu-workarounds.patch"]="A8XX driver workarounds: DECK_EMU spoof (\`TU_DEBUG=deck_emu\`), disable_gmem plumbing, per-GPU concurrent-binning opt-out (override with \`FD_DEV_FEATURES=disable_concurrent_binning=0\`), FDM/sample-interp gating for A810/A812/A825/A829/A830, A810/A812 descriptor-prefetch disable, and ir3 UBO range coalescing. Dead LLM-generated per-GPU profile helpers are not included. (whitebelyash, DVD, WinterMist010)"
   ["0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch"]="Emulate \`VK_EXT_mesh_shader\` with compute shaders - runs titles that require mesh shaders on hardware without native support (mesh series)"
   ["0001A-tu-Mark-compute-state-stale-when-a-secondary-execute.patch"]="mesh: mark the primary's compute state stale after a secondary \`vkCmdExecuteCommands\` so the next dispatch re-emits its state (mesh series)"
   ["0001B-tu-mesh-Size-chunk-tables-per-pipeline-and-advertise.patch"]="mesh: size the chunk tables per pipeline and advertise the resulting limits (mesh series)"
@@ -74,15 +69,13 @@ declare -A DESC=(
   ["0007-u_gralloc-always-use-ubwc-detection.patch"]="u_gralloc: always use the UBWC detection path - correct tiling on A8XX (whitebelyash)"
   ["0008-tu-mesh-Experimental-indexed-draw-for-mesh-shaders-w.patch"]="mesh: experimental indexed draw for mesh shaders with a direct index buffer (mesh series)"
   ["0009-tu-mesh-Wait-for-the-ME-before-indirect-chunk-draws.patch"]="mesh: wait for the ME before indirect chunk draws - fixes GPU hangs (mesh series)"
-  ["0010-tu-kgsl-Enable-I-O-coherency-for-host-coherent-allocat.patch"]="tu/kgsl: enable I/O coherency for host-coherent allocations - detects KGSL_MEMFLAGS_IOCOHERENT at device load and uses write-back cached, CPU-coherent buffers when supported (\`TU_KGSL_NO_IOCOHERENT=1\` disables) (WinterMist010)"
   ["0011-tu-a8xx-Reset-LRZ-controls-after-the-end-of-pass-flush.patch"]="tu/a8xx: write zero to GRAS_LRZ_CNTL/GRAS_LRZ_CNTL2 after the end-of-pass LRZ_FLUSH, like freedreno does, so a large fast-cleared LRZ buffer no longer hangs the GPU (device-lost) when the next pass binds a different one (Droid-Deck/Drivers)"
-  ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop - repeated alias churn could invalidate the GPU context. 256 MiB idle cap; \`TU_KGSL_IB_CACHE=0\` disables (maxjivi05)"
   ["0013-tu-Fix-bind-buffer-NULL-deref-and-perf-query-leak.patch"]="tu: guard the VK_KHR_maintenance5 bind-status path in \`tu_BindBufferMemory2\` (buffer->bo can be NULL) and fix \`tu_query_pool_destroy\` testing the raw/derived predicate twice, which leaked derived perf counters (whitebelyash/mesa-unified#12)"
   ["0014-tu-Check-pipeline-CS-allocation-and-free-on-library-error.patch"]="tu: check \`tu_pipeline_allocate_cs()\` for OOM right away (the error was only inspected inside an unrelated branch) and free the pipeline object on the graphics-library state-copy error path (whitebelyash/mesa-unified#12)"
   ["0015-tu-Avoid-emitting-the-MSAA-registers-twice.patch"]="tu: don't emit the six MSAA registers twice for the same draw when the line-mode MSAA disable state changed (whitebelyash/mesa-unified#12)"
   ["0016-freedreno-Reject-A8XX-cache-layouts-that-do-not-fit-GMEM.patch"]="freedreno: refuse to build an A8XX cache layout whose per-CCU VPC/CCU reservations do not fit in GMEM - the depth offset underflows and the GPU renders black (this is how the A810 sizes were derived)"
   ["0017-ir3-Broadcast-subgroup-shuffles-with-a-uniform-index.patch"]="ir3: lower a uniform \`subgroupShuffle\` index to a broadcast and serve equal source indices together instead of looping over every relative offset; with half-wave subgroups that loop ran ~32 iterations per shuffle. Opt-in until tested: \`TU_IR3_SHUFFLE_BROADCAST=1\` (Droid-Deck/Drivers)"
-  ["51-fd810-vsc0d08.py"]="Python patch: emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (A810 blob traces write 1). Runs after \`0000-a8xx.patch\` (WinterMist010)"
+  ["51-fd810-vsc0d08.py"]="Python patch: emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (A810 blob traces write 1). Runs after the A8XX config patches (WinterMist010)"
   ["52-a8xx-resolve-cr-cntl.py"]="Python patch: emit \`REG_A8XX_RB_RESOLVE_CR_CNTL=1\` in the context preamble, matching proprietary A8XX blob captures (initialises the color/clear resolve block) (Vauzi-17)"
   ["54-a8xx-sp-hysteresis.py"]="Python patch: initialise the Shader-Processor hysteresis thresholds. Stops SP ALU clusters power-gating between draws, cutting wake-up latency in draw-heavy workloads (Vauzi-17)"
   ["55-a8xx-sp-hysteresis-gs-hs-ds.py"]="Python patch: complete the A8XX Shader-Processor hysteresis set by initialising SP_HS/SP_DS/SP_GS_HYSTERESIS (54 only covered PS/VS/CS). Keeps tessellation/geometry ALU clusters warm, same latency win as 54 for tess/GS-heavy titles"
@@ -93,18 +86,21 @@ declare -A DESC=(
   ["60-ir3-sched-prefer-lower-live.py"]="Python patch: ir3 scheduler prefers ready instructions with a lower live-register effect when breaking ties under pressure, reducing spikes past the small A810/A812 GPR budget (\`TU_IR3_SCHED_LOWER_LIVE\`) (Vauzi-17)"
   ["61-a8xx-lrz-bidir-disable.py"]="Python patch: set GRAS_SC_BIN_CNTL.FORCE_BI_DIR_LRZ_DISABLE on A8XX sysmem and LRZ-disabled passes, matching blob-captured LRZ coherence (Vauzi-17)"
   ["62-a8xx-lrz-color-comp-mask.py"]="Python patch: emit GRAS_LRZ_COLOR_COMP_MASK with the MRT write masks on A8XX so early-Z LRZ culling stays coherent across multi-MRT / disabled-attachment draws (Vauzi-17)"
-  ["63-a8xx-config-cleanup.py"]="Python patch: document the A810 tuning (one CCU, a8xx_gen1 per-CCU sizes, intentional 64 KiB shared mem) and drop the dead \`max_samples\` knob, which has no matching field in \`freedreno_dev_info.h\`"
-  ["a8xx_shared_mem.py"]="Python patch: increase \`cs_shared_mem_size\` from 32*1024 to 64*1024 in \`freedreno_devices.py\` - robust global replace of whitebelyash's mesa-unified shared-mem bump, idempotent against context drift (WinterMist010)"
+  ["63-autotune-gmem-tile-overhead.py"]="Python patch: charges per-tile GMEM overhead and an optional margin in tu_autotune's bandwidth model (\`TU_AT_GMEM_TILE_OVERHEAD\`); A810 activates the 8192-byte value."
+  ["64-tu-pipeline-draw-state-skip-identical.py"]="Python patch: skips re-emitting identical pipeline draw-state groups on same-object rebinds (\`TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL\`, default true)."
+  ["65-a8xx-sysmem-resolve-wfi-relax.py"]="Python patch: extends 57's sysmem WFI relaxation to the resolve/unresolve paths; reuses the \`TU_SYSMEM_RELAX_WFI\` knob."
+  ["66-tu-desc-sets-skip-identical.py"]="Python patch: skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
+  ["perf-kgsl-pwr-constraint.py"]="Python patch: pins the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak clocks (Vauzi-17)."
+  ["a825_entry.py"]="Python patch: add whitebelyash's A825 entry only when the Mesa base does not have one. Current main already ships A825, and the new-a810 fork has its own, so this is a no-op there; it exists for older/pinned bases."
+  ["a8xx_no_double_threadsize.py"]="Python patch: keep \`a8xx_base.supports_double_threadsize = False\`. A8XX has no THREAD128; turning it on breaks subgroup/reconvergence compute tests on A830. Idempotent guard around the gen8 config patch."
+  ["a8xx_shared_mem.py"]="Python patch: increase \`cs_shared_mem_size\` from 32*1024 to 64*1024 - robust global replace of whitebelyash's mesa-unified shared-mem bump, idempotent against context drift (WinterMist010)"
   ["add_ubwc_swapchain_usage.py"]="Python patch: request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
-  ["perf-kgsl-pwr-constraint.py"]="Python patch (opt-in): pin the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak performance - not applied by default; copy from \`patches/optional\` to \`patches/base\` to enable (Vauzi-17)"
 
-  # --- patches/sync - timeline/KGSL sync, used by the -N sync artifact -----
-  ["39751_3.diff"]="tu/kgsl: timeline-based synchronisation (binary sync -> timeline). Needed by some Zink/DXVK paths; upstream Mesa MR !39751 (Mesa)"
-  ["tu-kgsl-timeline-improvements.diff"]="Fixes on top of the timeline sync: signalled-fence import, empty-submit fast path, profiling leak fix and a \`TU_KGSL_NO_TIMELINE=1\` escape hatch (follow-up)"
+  # --- patches/optional - never applied by the release builders ------------
+  ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="OPT-IN, NOT APPLIED. tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop. Other A8XX trees dropped this after it broke the Linux driver on some A840 devices; keep it off until device-tested. (maxjivi05)"
+  ["a810-alt-tiling.py"]="OPT-IN, NOT APPLIED. Python patch: A/B toggle for the A810 \`tile_align_*\` values (64x32 vs Vauzi-17's blob 32x16). Run it again to flip back. Needs on-device measurement."
 
-  # --- patches/sync2 - KGSL sync fixes, used by the -U sync artifact ------
-  ["kgsl-syncobj-merge-ts-fd.patch"]="tu/kgsl: fix \`kgsl_syncobj_merge\` when mixing timestamp- and fd-state syncobjs on different queues. The wrong syncobj was converted to a fence (reading a queue it did not have), producing an invalid fd; convert the correct one before \`sync_merge\`"
-  ["kgsl-zero-timeout-poll.patch"]="tu/kgsl: do not pass a zero timeout to the wait ioctl. KGSL treats zero as wait-forever, so a poll (e.g. timeline-semaphore GC while holding a lock on every submit) would block until the GPU finished; read the retired timestamp instead via a new \`kgsl_timestamp_retired\` helper"
+  # --- optional is listed separately; no sync patch stack ships any more ----
 )
 
 # ---------------------------------------------------------------------------
@@ -167,32 +163,32 @@ case "$VARIANT" in
     VARIANT_LABEL="upstream Mesa + patches (\`-U\`)"
     BUILDER="upstream_patches.sh"
     SOURCE="[upstream Mesa](https://gitlab.freedesktop.org/mesa/mesa) + \`patches/base\`"
-    MESA_BASE="Mesa 27.0.0 (newest upstream)"
-    VULKAN="1.4.363"
+    MESA_BASE="Mesa 27.0.0 (pinned compile-tested commit)"
+    VULKAN="${VULKAN:-1.4.368}"
     PRIMARY_TITLE="Base patches - \`patches/base\`"
     PRIMARY_DIR="$repo_root/patches/base"
-    PRIMARY_NOTE="Applied to upstream Mesa in file-name order: \`*.patch\` / \`*.diff\` first (via \`git am --3way\`, falling back to \`patch -p1 --fuzz=4\`), then the \`*.py\` scripts."
-    SYNC_DIR_NAME="patches/sync2"
-    SYNC_DIR="$repo_root/patches/sync2"
-    SYNC_NOTE="Applied only to the **sync** artifact (\`Turnip-A81X-sync-V${BUILD_VERSION}.zip\`). The \`-U\` builder takes these from \`patches/sync2\`; the old \`patches/sync\` folder is used by the \`-N\` builder instead."
+    PRIMARY_NOTE="Applied to the pinned Mesa commit in file-name order: \`*.patch\` / \`*.diff\` strictly via \`git apply\`/\`git am\`, then the \`*.py\` scripts. Any reject or skipped anchor fails the build."
+    SYNC_DIR_NAME=""
+    SYNC_DIR=""
+    SYNC_NOTE=""
     BRANCH_EQUIV="no"
-    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`, \`Turnip-A81X-sync-V${BUILD_VERSION}.zip\`"
+    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`"
     ;;
   new|*)
     VARIANT="new"
     VARIANT_LABEL="fork / \`new-a810\` (\`-N\`)"
     BUILDER="turnip_builder_new.sh"
-    SOURCE="\`new-a810\` branch of [mist-mesa-unified](https://github.com/WinterMist010/mist-mesa-unified)"
-    MESA_BASE="Mesa 26.3.0"
-    VULKAN="1.4.363"
+    SOURCE="\`new-a810\` fork of mist-mesa-unified, pinned by commit"
+    MESA_BASE="Mesa 26.3.0 (pinned fork commit)"
+    VULKAN="${VULKAN:-1.4.363}"
     PRIMARY_TITLE="Fork patches - \`patches/fork\`"
     PRIMARY_DIR="$repo_root/patches/fork"
-    PRIMARY_NOTE="Applied on top of the \`new-a810\` branch with \`git apply\`. Python (\`*.py\`) patches are only used by the \`-U\` builder; this branch carries its workarounds in-tree."
-    SYNC_DIR_NAME="patches/sync"
-    SYNC_DIR="$repo_root/patches/sync"
-    SYNC_NOTE="\`-sync\` is a **separate** artifact (\`Turnip-A81X-sync-V${BUILD_VERSION}.zip\`) built from the same branch with the sync patches below added on top."
+    PRIMARY_NOTE="Applied on top of the pinned \`new-a810\` commit with strict \`git apply\`. The A8XX device configs and most workarounds live in the fork tree itself."
+    SYNC_DIR_NAME=""
+    SYNC_DIR=""
+    SYNC_NOTE=""
     BRANCH_EQUIV="yes"
-    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`, \`Turnip-A81X-sync-V${BUILD_VERSION}.zip\`"
+    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`"
     ;;
 esac
 
@@ -208,12 +204,17 @@ else
   PRIMARY_LIST="_No base patches found._"
 fi
 
-SYNC_COUNT="$(count_patches "$SYNC_DIR")"
-if [ "$SYNC_COUNT" -gt 0 ]; then
-  SYNC_LIST="$(list_patches "$SYNC_DIR")"
-else
-  SYNC_LIST="_No sync patches present._"
+SYNC_COUNT=0
+SYNC_LIST=""
+if [ -n "$SYNC_DIR" ]; then
+  SYNC_COUNT="$(count_patches "$SYNC_DIR")"
+  if [ "$SYNC_COUNT" -gt 0 ]; then
+    SYNC_LIST="$(list_patches "$SYNC_DIR")"
+  fi
 fi
+
+OPTIONAL_DIR="$repo_root/patches/optional"
+OPTIONAL_LIST="$(list_patches "$OPTIONAL_DIR")"
 
 BRANCH_LIST=""
 if [ "$BRANCH_EQUIV" = "yes" ]; then
@@ -326,7 +327,7 @@ MARKDOWN
   printf '| **Builder** | `%s` |\n' "$BUILDER"
   printf '| **Source** | %s |\n' "$SOURCE"
   printf '| **Mesa base** | %s |\n' "$MESA_BASE_DISPLAY"
-  printf '| **Vulkan** | 1.4.363 |\n'
+  printf '| **Vulkan** | %s |\n' "$VULKAN"
   printf '| **Build date** | %s |\n' "$BUILD_DATE"
   printf '| **Release tag** | `tu_v%s` |\n' "$BUILD_VERSION"
   printf '| **Min Android API** | 28 |\n'
@@ -355,9 +356,15 @@ MARKDOWN
     printf '%s\n\n' "$BRANCH_LIST"
   fi
 
-  printf '### Sync patches - `%s`\n\n' "$SYNC_DIR_NAME"
-  printf '%s\n\n' "$SYNC_NOTE"
-  printf '%s\n\n' "$SYNC_LIST"
+  if [ -n "$SYNC_DIR" ] && [ "$SYNC_COUNT" -gt 0 ]; then
+    printf '### Sync patches - `%s`\n\n' "$SYNC_DIR_NAME"
+    printf '%s\n\n' "$SYNC_NOTE"
+    printf '%s\n\n' "$SYNC_LIST"
+  fi
+
+  printf '### Optional / experimental patches - `patches/optional`\n\n'
+  printf 'These ship in the repository but are **not applied** by the release builders. Copy one into `patches/base` (or the appropriate patch set) after on-device testing.\n\n'
+  printf '%s\n\n' "$OPTIONAL_LIST"
 
   if [ -n "$DISABLED_LIST" ]; then
     printf '### Disabled / parked patches\n\n'
@@ -377,15 +384,14 @@ The build variant is carried in the release version as a **suffix**, e.g. `tu_v3
 
 | Suffix | Builder | Source | Mesa base | Use it? |
 |:------:|---------|--------|-----------|:-------:|
-| **`-N`** | `turnip_builder_new.sh` | `new-a810` branch of mist-mesa-unified | Mesa 26.3.0 | yes - best A810/812 support |
-| **`-U`** | `upstream_patches.sh` | upstream Mesa + `patches/base` | Mesa 27.0.0 / newest upstream | yes - closest to Mesa |
-| **`-M`** / other | legacy `turnip_builder.sh` | older `turnip/gen8` | out of date | no - legacy, ignore |
+| **`-N`** | `turnip_builder_new.sh` | pinned `new-a810` fork commit | Mesa 26.3.0 | yes - stable 26.3 variant |
+| **`-U`** | `upstream_patches.sh` | upstream Mesa + `patches/base` | Mesa 27.0.0 (pinned SHA) | yes - primary build / closest to Mesa |
 
-Prefer `-N` or `-U`; anything else is legacy and out of date.
+Both builders pin their source commit and produce a single default artifact. The old `-sync` artifacts and `patches/sync2` stack are gone; MR 44838 merged those KGSL fixes upstream.
 
 ## Supported GPUs
 
-- **Adreno 8XX:** 840, 830, 829, 825, 812 (untested - expected to behave like an overclocked 810), 810.
+- **Adreno 8XX:** 840, 830, 829, 825, 812 (untested - expected to behave like an overclocked 810), 810. A812/A825 are upstream on `-U`; the pinned `-N` fork carries its own entries.
 - **Adreno 7XX:** whatever upstream Turnip supports (710/720/722 sysmem patches where applicable).
 - **Adreno 6XX:** whatever upstream Turnip supports.
 
@@ -404,13 +410,11 @@ Adreno 830/840 have the most stable configs. Adreno 810/812 may have better conf
 | `TU_DEBUG=deck_emu` | Spoof an AMD / Steam Deck GPU (RADV VANGOGH) for titles that refuse Qualcomm GPUs. |
 | `TU_DEBUG=sysmem` | Force system-memory rendering; works around GMEM glitches (e.g. the A830 write page faults). |
 | `TU_DEBUG=nocb` | Disable concurrent binning. Already the default in these builds. |
-| `TU_KGSL_NO_TIMELINE=1` | In `-sync` builds, fall back to the old syncobj (non-timeline) implementation. |
 | `DXVK_HUD` | Disable it if you see weird black artifacts. |
 
 ## Known issues
 
 - Experimental overall; expect rendering glitches and crashes in some titles.
-- Timeline sync (`-sync`) is still experimental; the traditional syncobj build is the safe default.
 - Adreno 810/812 configs are best-effort and may regress between Mesa versions.
 - Swizzling glitches in Eden and other emulators: try increasing the render scale.
 
