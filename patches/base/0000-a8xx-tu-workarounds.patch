@@ -160,17 +160,6 @@ diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
  struct ir3_compiler *
  ir3_compiler_create(struct fd_device *dev, const struct fd_dev_id *dev_id,
                      const struct fd_dev_info *dev_info,
-@@ -243,6 +258,10 @@
-    compiler->is_64bit = fd_dev_64b(dev_id);
-    compiler->options = *options;
-    compiler->info = dev_info;
-+
-+   /* A810/A812 are bandwidth constrained; do not prefetch descriptors. */
-+   if (ir3_is_a81x(dev_id))
-+      ir3_shader_debug |= IR3_DBG_NODESCPREFETCH;
- 
-    /* TODO see if older GPU's were different here */
-    compiler->branchstack_size = dev_info->props.has_dual_wave_dispatch ? 512 : 256;
 @@ -398,6 +417,11 @@
     compiler->has_bitwise_triops = compiler->gen >= 5;
     compiler->cat3_rel_offset_0_quirk = compiler->gen <= 5;
