@@ -27,13 +27,12 @@ diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/fr
 +    sysmem_vpc_pos_buf_size    = 16 * 1024,
 +    sysmem_vpc_bv_pos_buf_size = 20 * 1024,
 +
-+    # Sysmem CCU caches sized to fit the 576 KiB GMEM with num_ccu = 2:
-+    #   2 * (48K + 16K + 20K VPC + 64K + 128K CCU) = 565248 bytes.
++    # Sysmem CCU caches sized to fit the 576 KiB GMEM
 +    # An overflowing layout underflows the depth offset and renders black.
 +    sysmem_ccu_color_cache_fraction = CCUColorCacheFraction.FULL.value,
-+    sysmem_per_ccu_color_cache_size = 64 * 1024,
++    sysmem_per_ccu_color_cache_size = 128 * 1024,
 +    sysmem_ccu_depth_cache_fraction = CCUColorCacheFraction.FULL.value,
-+    sysmem_per_ccu_depth_cache_size = 128 * 1024,
++    sysmem_per_ccu_depth_cache_size = 256 * 1024,
 +
 +    # GMEM VPC buffer layout matches the analyzed blob sizes.
 +    gmem_vpc_attr_buf_size   = 48 * 1024,
@@ -70,7 +69,8 @@ diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/fr
 +        [a7xx_base, a7xx_gen3, a8xx_base, a8xx_810],
          gmem_size = 576 * 1024,
 -        num_ccu = 1,
-+        num_ccu = 2,
++        num_ccu = 1,
++        num_sp_cores = 2,
          num_slices = 1,
 -        tile_align_w = 32,
 -        tile_align_h = 16,
