@@ -1,0 +1,1182 @@
+From e9a0e7f60d63727dd898910e53b2b442c607d0e0 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Thu, 19 Nov 2026 18:12:45 +0100
+Subject: [PATCH 1/8] freedreno/registers: Name the tessellation visibility
+ stream registers
+
+A7XX has a third visibility stream. It is written by the binning pass
+only for draws with tessellation, and only when its base address is set.
+While the primitive stream has the visibility of patches, this stream appears
+to have the visibility of the primitives generated from the visible patches.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/common/freedreno_devices.py     | 84 +++++++++----------
+ src/freedreno/registers/adreno/a6xx.xml       | 29 +++++--
+ src/freedreno/registers/adreno/adreno_pm4.xml | 27 +++++-
+ 3 files changed, 90 insertions(+), 50 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index 93d725016a62..a3dbadcffeb2 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -902,12 +902,12 @@ a730_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+@@ -947,12 +947,12 @@ a740_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+@@ -1003,12 +1003,12 @@ a710_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+@@ -1050,12 +1050,12 @@ a720_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-        [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+@@ -1210,12 +1210,12 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+@@ -1295,12 +1295,12 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+@@ -1377,12 +1377,12 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE2+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE4+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6,   0x00000000],
+-            [A6XXRegs.REG_A7XX_SP_UNKNOWN_0CE6+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
++            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+ 
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+diff --git a/src/freedreno/registers/adreno/a6xx.xml b/src/freedreno/registers/adreno/a6xx.xml
+index f5079fc4e1ac..41291ed8ff63 100644
+--- a/src/freedreno/registers/adreno/a6xx.xml
++++ b/src/freedreno/registers/adreno/a6xx.xml
+@@ -1417,6 +1417,27 @@ by a particular renderpass/blit.
+ 		<reg32 offset="0x0" name="REG"/>
+ 	</array>
+ 
++	<doc>
++		Third visibility stream, only written for draws with tessellation.
++		While the primitive stream has the visibility of patches, this one
++		appears to have the visibility of the primitives generated by the
++		tessellator for the visible patches.
++
++		Same layout as the other two streams: one stream per pipe, the
++		size written to each is stored into VSC_TESS_SIZE_BASE[pipe].
++	</doc>
++	<reg64 offset="0x0ce2" name="VSC_PIPE_DATA_TESS_BASE" type="waddress" variants="A7XX-" usage="cmd"/>
++	<reg32 offset="0x0ce4" name="VSC_PIPE_DATA_TESS_STRIDE" variants="A7XX-" usage="cmd"/>
++	<reg32 offset="0x0ce5" name="VSC_PIPE_DATA_TESS_LENGTH" variants="A7XX-" usage="cmd"/>
++	<reg64 offset="0x0ce6" name="VSC_TESS_SIZE_BASE" type="waddress" variants="A7XX-" usage="cmd"/>
++	<array offset="0x0ce8" name="VSC_PIPE_DATA_TESS_SIZE" stride="1" length="32" variants="A7XX-" usage="cmd">
++		<doc>
++			Has the size of data written to corresponding tess stream,
++			same as what is written to VSC_TESS_SIZE_BASE.
++		</doc>
++		<reg32 offset="0x0" name="REG"/>
++	</array>
++
+ 	<reg32 offset="0x0d08" name="VSC_UNKNOWN_0D08" variants="A7XX-" usage="cmd"/>
+ 
+ 	<reg32 offset="0x0e10" name="UCHE_UNKNOWN_0E10" variants="A7XX" usage="init"/>
+@@ -3510,6 +3531,9 @@ by a particular renderpass/blit.
+ 	<reg32 offset="0x9e11" name="PC_VIS_STREAM_CNTL" type="a6xx_pc_vis_stream_cntl" variants="A6XX-A7XX"/>
+ 	<reg64 offset="0x9e12" name="PC_PVIS_STREAM_BIN_BASE" type="waddress" align="32" variants="A6XX-A7XX"/>
+ 	<reg64 offset="0x9e14" name="PC_DVIS_STREAM_BIN_BASE" type="waddress" align="32" variants="A6XX-A7XX"/>
++	<reg32 offset="0x9e16" name="PC_DVIS_STREAM_BIN_SIZE" variants="A7XX"/>
++	<reg64 offset="0x9e0f" name="PC_TVIS_STREAM_BIN_BASE" type="waddress" align="32" variants="A7XX"/>
++	<reg32 offset="0x9e02" name="PC_TVIS_STREAM_BIN_SIZE" variants="A7XX"/>
+ 
+ 	<reg32 offset="0x9e0a" name="PC_AUTO_VERTEX_STRIDE" low="0" high="9" type="uint"/>
+ 	<reg32 offset="0x9e0d" name="PC_VIS_STREAM_CNTL" type="a6xx_pc_vis_stream_cntl" variants="A8XX-"/>
+@@ -5023,11 +5047,6 @@ by a particular renderpass/blit.
+ 
+ 	<reg32 offset="0xc000" name="SP_AHB_READ_APERTURE" variants="A7XX-"/>
+ 
+-	<!-- Don't know if these are SP, always 0 -->
+-	<reg64 offset="0x0ce2" name="SP_UNKNOWN_0CE2" variants="A7XX-" usage="cmd"/>
+-	<reg64 offset="0x0ce4" name="SP_UNKNOWN_0CE4" variants="A7XX-" usage="cmd"/>
+-	<reg64 offset="0x0ce6" name="SP_UNKNOWN_0CE6" variants="A7XX-" usage="cmd"/>
+-
+ 	<!--
+ 		These special registers signal the beginning/end of an event
+ 		sequence. The sequence used internally for an event looks like:
+diff --git a/src/freedreno/registers/adreno/adreno_pm4.xml b/src/freedreno/registers/adreno/adreno_pm4.xml
+index cd594b5b6c31..18124a46a51e 100644
+--- a/src/freedreno/registers/adreno/adreno_pm4.xml
++++ b/src/freedreno/registers/adreno/adreno_pm4.xml
+@@ -1246,6 +1246,17 @@ opcode: CP_LOAD_STATE4 (30) (4 dwords)
+ 		<reg32 offset="3" name="3">
+ 			<bitfield name="BIN_DATA2_OFFSET" low="0" high="31" type="uint"/>
+ 		</reg32>
++		<!--
++			Optional, A7XX+. Offsets of the tessellation visibility stream
++			and of its size from the VSC_PIPE_DATA_TESS_BASE and
++			VSC_TESS_SIZE_BASE pseudo-regs.
++		-->
++		<reg32 offset="4" name="4">
++			<bitfield name="BIN_TESS_DATA_OFFSET" low="0" high="31" type="uint"/>
++		</reg32>
++		<reg32 offset="5" name="5">
++			<bitfield name="BIN_TESS_SIZE_OFFSET" low="0" high="31" type="uint"/>
++		</reg32>
+ 	</stripe>
+ 	<stripe varset="a7xx_abs_mask_mode" variants="ABS_MASK">
+ 		<reg32 offset="1" name="ABS_MASK"/>
+@@ -1261,6 +1272,17 @@ opcode: CP_LOAD_STATE4 (30) (4 dwords)
+ 		<reg32 offset="4" name="4">
+ 			<bitfield name="BIN_DATA2_OFFSET" low="0" high="31" type="uint"/>
+ 		</reg32>
++		<!--
++			Optional, A7XX+. Offsets of the tessellation visibility stream
++			and of its size from the VSC_PIPE_DATA_TESS_BASE and
++			VSC_TESS_SIZE_BASE pseudo-regs.
++		-->
++		<reg32 offset="5" name="5">
++			<bitfield name="BIN_TESS_DATA_OFFSET" low="0" high="31" type="uint"/>
++		</reg32>
++		<reg32 offset="6" name="6">
++			<bitfield name="BIN_TESS_SIZE_OFFSET" low="0" high="31" type="uint"/>
++		</reg32>
+ 	</stripe>
+ </domain>
+ 
+@@ -1939,8 +1961,8 @@ opcode: CP_LOAD_STATE4 (30) (4 dwords)
+ 		<value value="8" name="VSC_PIPE_DATA_DRAW_BASE"/>
+ 		<value value="9" name="VSC_SIZE_BASE"/>
+ 		<value value="10" name="VSC_PIPE_DATA_PRIM_BASE"/>
+-		<value value="11" name="UNK_STRM_ADDRESS"/>
+-		<value value="12" name="UNK_STRM_SIZE_ADDRESS"/>
++		<value value="11" name="VSC_PIPE_DATA_TESS_BASE"/>
++		<value value="12" name="VSC_TESS_SIZE_BASE"/>
+ 
+ 		<value value="16" name="BINDLESS_BASE_0_ADDR"/>
+ 		<value value="17" name="BINDLESS_BASE_1_ADDR"/>
+@@ -2471,4 +2493,3 @@ opcode: CP_LOAD_STATE4 (30) (4 dwords)
+ </domain>
+ 
+ </database>
+-
+-- 
+GitLab
+
+
+From 271aaaaa6857bd60e1f7af6eae8d9274bbce54d5 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 25 Nov 2026 12:51:59 +0100
+Subject: [PATCH 2/8] freedreno,tu: Zero the tess visibility stream regs in the
+ drivers
+
+Those regs are known now and should be zeroed, no need to keep them
+in magic regs list.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/common/freedreno_devices.py     | 49 -------------------
+ src/freedreno/vulkan/tu_cmd_buffer.cc         |  7 +++
+ .../drivers/freedreno/a6xx/fd6_emit.cc        |  9 +++-
+ 3 files changed, 15 insertions(+), 50 deletions(-)
+
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index a3dbadcffeb2..5c0205f35f67 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -902,13 +902,6 @@ a730_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+ 
+@@ -947,13 +940,6 @@ a740_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+ 
+@@ -1003,13 +989,6 @@ a710_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+ 
+@@ -1050,13 +1029,6 @@ a720_raw_magic_regs = [
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+         [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-        [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+         [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+         [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00000800],
+ 
+@@ -1210,13 +1182,6 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+ 
+@@ -1295,13 +1260,6 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+ 
+@@ -1377,13 +1335,6 @@ add_gpus([
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_AB22, 0x00000000],
+             [A6XXRegs.REG_A7XX_SP_UNKNOWN_B310, 0x00000000],
+ 
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_BASE+1, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_STRIDE, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_PIPE_DATA_TESS_LENGTH, 0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE,   0x00000000],
+-            [A6XXRegs.REG_A7XX_VSC_TESS_SIZE_BASE+1, 0x00000000],
+-
+             [A6XXRegs.REG_A7XX_GRAS_ROTATION_CNTL, 0x00000000],
+             [A6XXRegs.REG_A6XX_GRAS_DBG_ECO_CNTL,  0x00004800],
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 3a1fc0a600f2..04fec5eb8c46 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2232,6 +2232,13 @@ tu6_init_static_regs(struct tu_device *dev, struct tu_cs *cs)
+       tu_cs_emit_write_reg(cs, magic_reg.reg, value);
+    }
+ 
++   if (CHIP >= A7XX) {
++      tu_cs_emit_regs(cs, VSC_PIPE_DATA_TESS_BASE(CHIP, .qword = 0),
++                      VSC_PIPE_DATA_TESS_STRIDE(CHIP),
++                      VSC_PIPE_DATA_TESS_LENGTH(CHIP));
++      tu_cs_emit_regs(cs, VSC_TESS_SIZE_BASE(CHIP, .qword = 0));
++   }
++
+    if (dev->physical_device->info->props.has_attachment_shading_rate) {
+       tu_cs_emit_regs(cs, GRAS_LRZ_QUALITY_LOOKUP_TABLE_REG(CHIP, 0,
+                            fd_gras_shading_rate_lut(0)));
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc b/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
+index 04ffd0bb34b3..b184510cf156 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
+@@ -851,7 +851,7 @@ fd6_emit_static_non_context_regs(struct fd_context *ctx, fd_cs &cs)
+ {
+    struct fd_screen *screen = ctx->screen;
+ 
+-   fd_ncrb<CHIP> ncrb(cs, 28 + ARRAY_SIZE(screen->info->magic_raw));
++   fd_ncrb<CHIP> ncrb(cs, 34 + ARRAY_SIZE(screen->info->magic_raw));
+ 
+    if (CHIP == A7XX) {
+       /* On A7XX, RB_CCU_CNTL was broken into two registers, RB_CCU_CNTL which has
+@@ -896,6 +896,13 @@ fd6_emit_static_non_context_regs(struct fd_context *ctx, fd_cs &cs)
+       ncrb.add({ .reg = magic_reg.reg, .value = value });
+    }
+ 
++   if (CHIP >= A7XX) {
++      ncrb.add(VSC_PIPE_DATA_TESS_BASE(CHIP, .qword = 0));
++      ncrb.add(VSC_PIPE_DATA_TESS_STRIDE(CHIP));
++      ncrb.add(VSC_PIPE_DATA_TESS_LENGTH(CHIP));
++      ncrb.add(VSC_TESS_SIZE_BASE(CHIP, .qword = 0));
++   }
++
+    /* gen8 moves magic reg setup to KMD and blocks access from UMD:
+     */
+    if (CHIP < A8XX) {
+-- 
+GitLab
+
+
+From abac19d2131e519724c68a457fc91cedad67e19c Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 18 Nov 2026 23:52:24 +0100
+Subject: [PATCH 3/8] tu: Restore PC_TESS_BASE in the bin preamble
+
+The tess BO address has to be known when emitting the bin preamble,
+so allocate it at device creation.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc |  3 +++
+ src/freedreno/vulkan/tu_device.cc     | 21 +++++++++++++++++++++
+ src/freedreno/vulkan/tu_pipeline.cc   | 11 ++---------
+ 3 files changed, 26 insertions(+), 9 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 04fec5eb8c46..bf352221da8a 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2395,6 +2395,9 @@ tu_emit_bin_preamble(struct tu_device *dev, struct tu_cs *cs, bool bv)
+ {
+    tu6_init_static_regs<CHIP>(dev, cs);
+ 
++   if (CHIP >= A7XX && dev->tess_bo)
++      tu_cs_emit_regs(cs, PC_TESS_BASE(CHIP, .qword = dev->tess_bo->iova));
++
+    if (!bv)
+       emit_rb_ccu_cntl<CHIP>(cs, dev, true);
+    emit_vpc_attr_buf<CHIP>(cs, dev, true);
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 934a90d04282..8b1166349f2e 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -2865,6 +2865,13 @@ tu_device_destroy_mutexes(struct tu_device *device)
+    }
+ }
+ 
++template <chip CHIP>
++static VkResult
++tu_init_tess_bo(struct tu_device *dev)
++{
++   return tu_bo_init_new(dev, NULL, &dev->tess_bo, TU_TESS<CHIP>::BO_SIZE, TU_BO_ALLOC_INTERNAL_RESOURCE, "tess");
++}
++
+ VKAPI_ATTR VkResult VKAPI_CALL
+ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+                 const VkDeviceCreateInfo *pCreateInfo,
+@@ -3251,6 +3258,14 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    if (autotune_disable_preempt_optimize)
+       device->autotune->disable_preempt_optimize();
+ 
++   if (device->vk.enabled_features.tessellationShader) {
++      result = TU_CALLX(device, tu_init_tess_bo)(device);
++      if (result != VK_SUCCESS) {
++         vk_startup_errorf(device->instance, result, "tess bo");
++         goto fail_tess_bo;
++      }
++   }
++
+    result = tu_init_bin_preamble(device);
+    if (result != VK_SUCCESS)
+       goto fail_bin_preamble;
+@@ -3344,6 +3359,9 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+ fail_timeline_cond:
+ fail_QCTDD09112208_cmdbuf_start_cs:
+ fail_bin_preamble:
++   if (device->tess_bo)
++      tu_bo_finish(device, device->tess_bo);
++fail_tess_bo:
+ fail_autotune:
+    delete device->autotune;
+    fd_perfcntr_state_free(device->perfcntrs);
+@@ -3422,6 +3440,9 @@ tu_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    if (device->wave_pvtmem_bo.bo)
+       tu_bo_finish(device, device->wave_pvtmem_bo.bo);
+ 
++   if (device->tess_bo)
++      tu_bo_finish(device, device->tess_bo);
++
+    tu_destroy_clear_blit_shaders(device);
+ 
+    tu_destroy_empty_shaders(device);
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 6b1446dbfa47..643d28acf226 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1175,15 +1175,8 @@ tu_get_tess_iova(struct tu_device *dev,
+                  uint64_t *tess_factor_iova,
+                  uint64_t *tess_param_iova)
+ {
+-   /* Create the shared tess factor BO the first time tess is used on the device. */
+-   if (!dev->tess_bo) {
+-      mtx_lock(&dev->mutex);
+-      if (!dev->tess_bo) {
+-         tu_bo_init_new(dev, NULL, &dev->tess_bo, TU_TESS<CHIP>::BO_SIZE,
+-                        TU_BO_ALLOC_INTERNAL_RESOURCE, "tess");
+-      }
+-      mtx_unlock(&dev->mutex);
+-   }
++   /* Allocated at device creation when tessellation is enabled. */
++   assert(dev->tess_bo);
+ 
+    *tess_factor_iova = dev->tess_bo->iova;
+    *tess_param_iova = dev->tess_bo->iova + TU_TESS<CHIP>::FACTOR_SIZE;
+-- 
+GitLab
+
+
+From be09a02c0194591253ff9bf0f0b22fece0c71004 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 24 Nov 2026 12:56:13 +0100
+Subject: [PATCH 4/8] tu: Limit the tess factor buffer size to a subdraw on
+ A7XX+
+
+Every patch takes a slot in both tess buffers: ir3_tess_factor_stride()
+bytes in the factor buffer and the TCS output size in the param buffer.
+CP_SET_SUBDRAW_SIZE is set to the number of patches that fit into both,
+but the HW doesn't always respect it:
+- A7XX: within one instance of an instanced draw, the HW splits exactly
+  at CP_SET_SUBDRAW_SIZE, but it packs patches of several consecutive
+  instances into one batch as long as they fit into PC_TF_BUFFER_SIZE.
+- A8XX: each half of the buffers takes PC_TF_BUFFER_SIZE / 2 / factor
+  stride patches, even within a single instance, regardless of
+  CP_SET_SUBDRAW_SIZE.
+
+PC_HS_BUFFER_SIZE doesn't affect this. When the param buffer has space
+for fewer patches than the factor buffer, the TCS of such batches
+writes past the end of the param buffer.
+
+Emit PC_TF_BUFFER_SIZE together with CP_SET_SUBDRAW_SIZE, like the blob
+that sets it per draw. PC_TF_BUFFER_SIZE then holds exactly one subdraw
+(two on A8XX), so both limits give the same number of patches.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 63 +++++++++++++++++----------
+ 1 file changed, 41 insertions(+), 22 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index bf352221da8a..f419f1c9ad51 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -2344,13 +2344,8 @@ tu6_init_static_regs(struct tu_device *dev, struct tu_cs *cs)
+    }
+ 
+    if (CHIP >= A7XX) {
+-      /* Blob sets these two per draw. */
++      /* Blob sets it per draw. */
+       tu_cs_emit_regs(cs, PC_HS_BUFFER_SIZE(CHIP, TU_TESS<CHIP>::PARAM_SIZE));
+-      /* Blob adds a bit more space ({0x10, 0x20, 0x30, 0x40} bytes)
+-       * but the meaning of this additional space is not known,
+-       * so we play safe and don't add it.
+-       */
+-      tu_cs_emit_regs(cs, PC_TF_BUFFER_SIZE(CHIP, TU_TESS<CHIP>::FACTOR_SIZE));
+    }
+ 
+    /* There is an optimization to skip executing draw states for draws with no
+@@ -8636,6 +8631,27 @@ tu_flush_dynamic_input_attachments(struct tu_cmd_buffer *cmd)
+    }
+ }
+ 
++/* Maximum number of patches that fit into both tess factor and param buffers. */
++template <chip CHIP>
++static uint32_t
++tu6_tess_subdraw_patches(struct tu_cmd_buffer *cmd)
++{
++   const struct tu_shader *tes = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
++   const struct tu_shader *tcs = cmd->state.shaders[MESA_SHADER_TESS_CTRL];
++
++   if (tcs->variant->output_size == 0)
++      return 0;
++
++   uint32_t patches = MIN2(TU_TESS<CHIP>::FACTOR_SIZE / ir3_tess_factor_stride(tes->variant->key.tessellation),
++                           TU_TESS<CHIP>::PARAM_SIZE / (tcs->variant->output_size * 4));
++
++   /* A8XX uses the tess buffers in two halves, each holding one subdraw. */
++   if (CHIP >= A8XX)
++      patches /= 2;
++
++   return patches;
++}
++
+ template <chip CHIP>
+ static VkResult
+ tu6_draw_common(struct tu_cmd_buffer *cmd,
+@@ -8754,27 +8770,30 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+         BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+                     MESA_VK_DYNAMIC_TS_PATCH_CONTROL_POINTS)) &&
+        cmd->state.shaders[MESA_SHADER_TESS_CTRL]->variant) {
+-      const struct tu_shader *tes = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
+-      const struct tu_shader *tcs = cmd->state.shaders[MESA_SHADER_TESS_CTRL];
+-
+-      /* maximum number of patches that can fit in tess factor/param buffers */
+-      uint32_t subdraw_size =
+-         tcs->variant->output_size != 0
+-            ? MIN2(
+-                 TU_TESS<CHIP>::FACTOR_SIZE /
+-                    ir3_tess_factor_stride(tes->variant->key.tessellation),
+-                 TU_TESS<CHIP>::PARAM_SIZE / (tcs->variant->output_size * 4))
+-            : 0;
+-
+-      /* For gen8 tess_bo is sized for two draws, adjust subdraw size accordingly: */
+-      if (CHIP >= A8XX)
+-         subdraw_size /= 2;
++      const uint32_t subdraw_patches = tu6_tess_subdraw_patches<CHIP>(cmd);
+ 
+       /* convert from # of patches to draw count */
+-      subdraw_size *= cmd->vk.dynamic_graphics_state.ts.patch_control_points;
++      uint32_t subdraw_size = subdraw_patches * cmd->vk.dynamic_graphics_state.ts.patch_control_points;
+ 
+       tu_cs_emit_pkt7(cs, CP_SET_SUBDRAW_SIZE, 1);
+       tu_cs_emit(cs, subdraw_size);
++
++      /* The HW doesn't always respect the subdraw size:
++       * - A7XX: for instanced draws it splits the patches of one instance at the subdraw size, but packs patches
++       *   of several consecutive instances into one batch as long as they fit into PC_TF_BUFFER_SIZE.
++       * - A8XX: each half of the buffers takes PC_TF_BUFFER_SIZE / 2 / factor stride patches, regardless of the
++       *   subdraw size, even for non-instanced draws.
++       * PC_TF_BUFFER_SIZE then holds exactly one subdraw (two on A8XX), so both limits give the same number of
++       * patches.
++       */
++      if (CHIP >= A7XX) {
++         const struct tu_shader *tes = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
++         const uint32_t factor_halves = CHIP >= A8XX ? 2 : 1;
++         tu_cs_emit_regs(
++            cs, PC_TF_BUFFER_SIZE(CHIP, subdraw_patches ? factor_halves * subdraw_patches *
++                                                             ir3_tess_factor_stride(tes->variant->key.tessellation)
++                                                        : TU_TESS<CHIP>::FACTOR_SIZE));
++      }
+    }
+ 
+    bool dirty_lrz =
+-- 
+GitLab
+
+
+From 6e9e7236e20bce1bdd38873d86d4d6825cdcc54c Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Mon, 23 Nov 2026 13:13:29 +0100
+Subject: [PATCH 5/8] tu: Emit the tess subdraw size with the first draw of a
+ render pass
+
+CP_SET_SUBDRAW_SIZE and PC_TF_BUFFER_SIZE are emitted into draw_cs only
+when the TCS or TES change. When the first tessellation draw of a render
+pass has the same shaders as the last draw of a _previous_ render pass,
+it doesn't emit them. Which is obviously wrong for GMEM rendering.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index f419f1c9ad51..b0da0ef8d750 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -8766,9 +8766,8 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+                tess_params->output_lower_left));
+    }
+ 
+-   if (((cmd->state.dirty & (TU_CMD_DIRTY_TES | TU_CMD_DIRTY_TCS)) ||
+-        BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty,
+-                    MESA_VK_DYNAMIC_TS_PATCH_CONTROL_POINTS)) &&
++   if (((cmd->state.dirty & (TU_CMD_DIRTY_TES | TU_CMD_DIRTY_TCS | TU_CMD_DIRTY_DRAW_STATE)) ||
++        BITSET_TEST(cmd->vk.dynamic_graphics_state.dirty, MESA_VK_DYNAMIC_TS_PATCH_CONTROL_POINTS)) &&
+        cmd->state.shaders[MESA_SHADER_TESS_CTRL]->variant) {
+       const uint32_t subdraw_patches = tu6_tess_subdraw_patches<CHIP>(cmd);
+ 
+-- 
+GitLab
+
+
+From 11c866266c74b522f7309ce7acbea50039c668a2 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 24 Nov 2026 12:56:36 +0100
+Subject: [PATCH 6/8] tu: Allow GMEM rendering with tessellation on A7XX+
+
+Similar to GS we don't have special binning TCS/TES shaders, so we have
+to use full VS/TCS/TES shaders while binning.
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/ir3/ir3_shader.h        |  5 ++---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 13 ++++++-------
+ src/freedreno/vulkan/tu_cmd_buffer.h  |  5 ++---
+ src/freedreno/vulkan/tu_pipeline.cc   | 26 ++++++++++++++++++--------
+ src/freedreno/vulkan/tu_pipeline.h    |  3 ++-
+ 5 files changed, 30 insertions(+), 22 deletions(-)
+
+diff --git a/src/freedreno/ir3/ir3_shader.h b/src/freedreno/ir3/ir3_shader.h
+index 2d4a5377f1f6..1c39314f3f9d 100644
+--- a/src/freedreno/ir3/ir3_shader.h
++++ b/src/freedreno/ir3/ir3_shader.h
+@@ -1015,9 +1015,8 @@ ir3_shader_stage(struct ir3_shader_variant *v)
+    }
+ }
+ 
+-/* Currently we do not do binning for tess.  And for GS there is no
+- * cross-stage VS+GS optimization, so the full VS+GS is used in
+- * the binning pass.
++/* There is no cross-stage optimization between the VS and the tess or GS
++ * stages, so with tess or GS the full shaders are used in the binning pass.
+  */
+ static inline bool
+ ir3_has_binning_vs(const struct ir3_shader_key *key)
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index b0da0ef8d750..d683dca3adc9 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -1225,7 +1225,7 @@ tu_cs_emit_draw_state(struct tu_cs *cs, uint32_t id, struct tu_draw_state state)
+                     CP_SET_DRAW_STATE__0_SYSMEM;
+       break;
+    case TU_DRAW_STATE_VS_BINNING:
+-   case TU_DRAW_STATE_GS_BINNING:
++   case TU_DRAW_STATE_HS_DS_GS_BINNING:
+       enable_mask = CP_SET_DRAW_STATE__0_BINNING;
+       break;
+    case TU_DRAW_STATE_INPUT_ATTACHMENTS_GMEM:
+@@ -1298,7 +1298,7 @@ tu_cs_emit_draw_state(struct tu_cs *cs, uint32_t id, struct tu_draw_state state)
+        id == TU_DRAW_STATE_HS ||
+        id == TU_DRAW_STATE_DS ||
+        id == TU_DRAW_STATE_GS ||
+-       id == TU_DRAW_STATE_GS_BINNING ||
++       id == TU_DRAW_STATE_HS_DS_GS_BINNING ||
+        id == TU_DRAW_STATE_FS ||
+        state.writeable)
+       enable_mask |= CP_SET_DRAW_STATE__0_DIRTY;
+@@ -1446,7 +1446,7 @@ use_sysmem_rendering(struct tu_cmd_buffer *cmd,
+       return true;
+    }
+ 
+-   if (cmd->state.rp.has_tess) {
++   if (cmd->state.rp.has_tess && cmd->device->physical_device->info->chip < A7XX) {
+       cmd->state.rp.force_render_mode_reason = "Uses tessellation shaders";
+       return true;
+    }
+@@ -2795,8 +2795,7 @@ tu6_emit_binning_pass(struct tu_cmd_buffer *cmd, struct tu_cs *cs,
+     * PROGRAM_BINNING to PROGRAM, which invalidates const state (XS_CONST states)
+     * so make sure these states are re-emitted
+     * (eventually these states shouldn't exist at all with shader prologue)
+-    * only VS and GS are invalidated, as FS isn't emitted in binning pass,
+-    * and we don't use HW binning when tesselation is used
++    * only VS and GS are invalidated, as FS isn't emitted in binning pass
+     */
+    tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3);
+    tu_cs_emit(cs, CP_SET_DRAW_STATE__0_COUNT(0) |
+@@ -5722,7 +5721,7 @@ tu_CmdBindPipeline(VkCommandBuffer commandBuffer,
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, pipeline->program.hs_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, pipeline->program.ds_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, pipeline->program.gs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, pipeline->program.gs_binning_state);
++      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS_DS_GS_BINNING, pipeline->program.hs_ds_gs_binning_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, pipeline->program.fs_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, pipeline->program.vpc_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);
+@@ -8896,7 +8895,7 @@ tu6_draw_common(struct tu_cmd_buffer *cmd,
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS, program->hs_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DS, program->ds_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS, program->gs_state);
+-      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_GS_BINNING, program->gs_binning_state);
++      tu_cs_emit_draw_state(cs, TU_DRAW_STATE_HS_DS_GS_BINNING, program->hs_ds_gs_binning_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_FS, program->fs_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_VPC, program->vpc_state);
+       tu_cs_emit_draw_state(cs, TU_DRAW_STATE_PRIM_MODE_GMEM, cmd->state.prim_order_gmem);
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 75673e88980a..84e7eb03c21a 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -21,15 +21,14 @@
+ #include "tu_pipeline.h"
+ #include "tu_tile_config.h"
+ 
+-enum tu_draw_state_group_id
+-{
++enum tu_draw_state_group_id {
+    TU_DRAW_STATE_PROGRAM_CONFIG,
+    TU_DRAW_STATE_VS,
+    TU_DRAW_STATE_VS_BINNING,
+    TU_DRAW_STATE_HS,
+    TU_DRAW_STATE_DS,
+    TU_DRAW_STATE_GS,
+-   TU_DRAW_STATE_GS_BINNING,
++   TU_DRAW_STATE_HS_DS_GS_BINNING,
+    TU_DRAW_STATE_VPC,
+    TU_DRAW_STATE_FS,
+    TU_DRAW_STATE_VB,
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 643d28acf226..91e0ba4a808b 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2396,10 +2396,11 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+ 
+    prog->vs_state = draw_states[MESA_SHADER_VERTEX];
+ 
+-  /* Don't use the binning pass variant when GS is present because we don't
+-   * support compiling correct binning pass variants with GS.
+-   */
+-   if (variants[MESA_SHADER_GEOMETRY]) {
++   /* Don't use the binning pass variant when GS or tessellation is present
++    * because we don't support compiling correct binning pass variants for
++    * them, use the full VS instead.
++    */
++   if (variants[MESA_SHADER_GEOMETRY] || variants[MESA_SHADER_TESS_CTRL]) {
+       prog->vs_binning_state = prog->vs_state;
+    } else {
+       prog->vs_binning_state =
+@@ -2411,10 +2412,6 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    prog->hs_state = draw_states[MESA_SHADER_TESS_CTRL];
+    prog->ds_state = draw_states[MESA_SHADER_TESS_EVAL];
+    prog->gs_state = draw_states[MESA_SHADER_GEOMETRY];
+-   prog->gs_binning_state =
+-      (safe_variants & (1u << MESA_SHADER_GEOMETRY)) ?
+-      shaders[MESA_SHADER_GEOMETRY]->safe_const_binning_state :
+-      shaders[MESA_SHADER_GEOMETRY]->binning_state;
+    prog->fs_state = draw_states[MESA_SHADER_FRAGMENT];
+ 
+    const struct ir3_shader_variant *vs = variants[MESA_SHADER_VERTEX];
+@@ -2427,6 +2424,19 @@ tu_emit_program_state(struct tu_cs *sub_cs,
+    tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, fs);
+    prog->vpc_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
+ 
++   /* The VPC draw state isn't executed in the binning pass. With tess it
++    * depends on all geometry stages, so emit it here without the FS.
++    */
++   if (hs) {
++      tu_cs_begin_sub_stream(sub_cs, 512, &prog_cs);
++      tu6_emit_vpc<CHIP>(&prog_cs, vs, hs, ds, gs, NULL);
++      prog->hs_ds_gs_binning_state = tu_cs_end_draw_state(sub_cs, &prog_cs);
++   } else {
++      prog->hs_ds_gs_binning_state = (safe_variants & (1u << MESA_SHADER_GEOMETRY))
++                                        ? shaders[MESA_SHADER_GEOMETRY]->safe_const_binning_state
++                                        : shaders[MESA_SHADER_GEOMETRY]->binning_state;
++   }
++
+    const struct ir3_shader_variant *last_variant;
+    const struct tu_shader *last_shader;
+    if (gs) {
+diff --git a/src/freedreno/vulkan/tu_pipeline.h b/src/freedreno/vulkan/tu_pipeline.h
+index f9b4c7c091b9..a27271148fd6 100644
+--- a/src/freedreno/vulkan/tu_pipeline.h
++++ b/src/freedreno/vulkan/tu_pipeline.h
+@@ -102,8 +102,9 @@ struct tu_program_state
+       struct tu_draw_state vs_state, vs_binning_state;
+       struct tu_draw_state hs_state;
+       struct tu_draw_state ds_state;
+-      struct tu_draw_state gs_state, gs_binning_state;
++      struct tu_draw_state gs_state;
+       struct tu_draw_state vpc_state;
++      struct tu_draw_state hs_ds_gs_binning_state;
+       struct tu_draw_state fs_state;
+ 
+       struct tu_push_constant_range shared_consts;
+-- 
+GitLab
+
+
+From 934d1bf22de3029d534de22fdd1825e21ff52824 Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Tue, 24 Nov 2026 18:56:39 +0100
+Subject: [PATCH 7/8] tu/a7xx: Use the tessellation visibility stream
+
+Assisted-by: LLM
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 43 ++++++++++++++++++++++++---
+ src/freedreno/vulkan/tu_cmd_buffer.h  |  2 ++
+ src/freedreno/vulkan/tu_device.cc     |  2 ++
+ src/freedreno/vulkan/tu_device.h      |  4 +++
+ 4 files changed, 47 insertions(+), 4 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index d683dca3adc9..14d1dc45487b 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -240,6 +240,7 @@ tu6_lazy_init_vsc(struct tu_cmd_buffer *cmd)
+ 
+    uint32_t vsc_draw_overflow = global->vsc_draw_overflow;
+    uint32_t vsc_prim_overflow = global->vsc_prim_overflow;
++   uint32_t vsc_tess_overflow = global->vsc_tess_overflow;
+ 
+    if (vsc_draw_overflow >= dev->vsc_draw_strm_pitch) {
+       dev->vsc_draw_strm_pitch = (dev->vsc_draw_strm_pitch - VSC_PAD) * 2 + VSC_PAD;
+@@ -251,8 +252,14 @@ tu6_lazy_init_vsc(struct tu_cmd_buffer *cmd)
+       perf_debug(cmd->device, "VSC prim stream overflow, increasing pitch to %u", dev->vsc_prim_strm_pitch);
+    }
+ 
++   if (vsc_tess_overflow >= dev->vsc_tess_strm_pitch) {
++      dev->vsc_tess_strm_pitch = (dev->vsc_tess_strm_pitch - VSC_PAD) * 2 + VSC_PAD;
++      perf_debug(cmd->device, "VSC tess stream overflow, increasing pitch to %u", dev->vsc_tess_strm_pitch);
++   }
++
+    cmd->vsc_prim_strm_pitch = dev->vsc_prim_strm_pitch;
+    cmd->vsc_draw_strm_pitch = dev->vsc_draw_strm_pitch;
++   cmd->vsc_tess_strm_pitch = dev->physical_device->info->chip >= A7XX ? dev->vsc_tess_strm_pitch : 0;
+ 
+    mtx_unlock(&dev->mutex);
+ 
+@@ -260,14 +267,18 @@ tu6_lazy_init_vsc(struct tu_cmd_buffer *cmd)
+    uint32_t draw_strm_size = cmd->vsc_draw_strm_pitch * num_vsc_pipes;
+    uint32_t draw_strm_size_size = 4 * num_vsc_pipes;
+    uint32_t state_size = 4 * num_vsc_pipes;
++   uint32_t tess_strm_size = cmd->vsc_tess_strm_pitch * num_vsc_pipes;
++   uint32_t tess_strm_size_size = cmd->vsc_tess_strm_pitch ? 4 * num_vsc_pipes : 0;
+ 
+    cmd->vsc_size =
+-      prim_strm_size + draw_strm_size + draw_strm_size_size + state_size;
++      prim_strm_size + draw_strm_size + draw_strm_size_size + state_size + tess_strm_size + tess_strm_size_size;
+ 
+    cmd->vsc_prim_strm_offset = 0;
+    cmd->vsc_draw_strm_offset = prim_strm_size;
+    cmd->vsc_draw_strm_size_offset = cmd->vsc_draw_strm_offset + draw_strm_size;
+    cmd->vsc_state_offset = cmd->vsc_draw_strm_size_offset + draw_strm_size_size;
++   cmd->vsc_tess_strm_offset = cmd->vsc_state_offset + state_size;
++   cmd->vsc_tess_strm_size_offset = cmd->vsc_tess_strm_offset + tess_strm_size;
+    cmd->vsc_initialized = true;
+ }
+ 
+@@ -298,13 +309,17 @@ tu_emit_vsc(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+       tu_cs_emit_pkt4(cs, REG_A6XX_VSC_PIPE_DATA_DRAW_BASE, 2);
+       tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_draw_strm_offset);
+    } else {
+-      tu_cs_emit_pkt7(cs, CP_SET_PSEUDO_REG, 3 * 3);
++      tu_cs_emit_pkt7(cs, CP_SET_PSEUDO_REG, 5 * 3);
+       tu_cs_emit(cs, A6XX_CP_SET_PSEUDO_REG__0_PSEUDO_REG(VSC_PIPE_DATA_DRAW_BASE));
+       tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_draw_strm_offset);
+       tu_cs_emit(cs, A6XX_CP_SET_PSEUDO_REG__0_PSEUDO_REG(VSC_SIZE_BASE));
+       tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_draw_strm_size_offset);
+       tu_cs_emit(cs, A6XX_CP_SET_PSEUDO_REG__0_PSEUDO_REG(VSC_PIPE_DATA_PRIM_BASE));
+       tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_prim_strm_offset);
++      tu_cs_emit(cs, A6XX_CP_SET_PSEUDO_REG__0_PSEUDO_REG(VSC_PIPE_DATA_TESS_BASE));
++      tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_tess_strm_offset);
++      tu_cs_emit(cs, A6XX_CP_SET_PSEUDO_REG__0_PSEUDO_REG(VSC_TESS_SIZE_BASE));
++      tu_emit_vis_stream_patchpoint(cmd, cs, cmd->vsc_tess_strm_size_offset);
+    }
+ }
+ 
+@@ -1694,7 +1709,8 @@ tu6_emit_tile_select(struct tu_cmd_buffer *cmd,
+       tu_cs_emit_pkt7(cs, CP_SET_MODE, 1);
+       tu_cs_emit(cs, 0x0);
+ 
+-      tu_cs_emit_pkt7(cs, CP_SET_BIN_DATA5_OFFSET, abs_mask ? 5 : 4);
++      bool tess = CHIP >= A7XX;
++      tu_cs_emit_pkt7(cs, CP_SET_BIN_DATA5_OFFSET, (abs_mask ? 5 : 4) + (tess ? 2 : 0));
+       /* A702 also sets BIT(0) but that hangchecks */
+       tu_cs_emit(cs, vsc->pipe_sizes[tile->pipe] |
+                      CP_SET_BIN_DATA5_0_VSC_N(slot) |
+@@ -1705,6 +1721,10 @@ tu6_emit_tile_select(struct tu_cmd_buffer *cmd,
+       tu_cs_emit(cs, tile->pipe * cmd->vsc_draw_strm_pitch);
+       tu_cs_emit(cs, tile->pipe * 4);
+       tu_cs_emit(cs, tile->pipe * cmd->vsc_prim_strm_pitch);
++      if (tess) {
++         tu_cs_emit(cs, tile->pipe * cmd->vsc_tess_strm_pitch);
++         tu_cs_emit(cs, tile->pipe * 4);
++      }
+    }
+ 
+    if (util_is_power_of_two_nonzero(tile->slot_mask))
+@@ -2650,8 +2670,11 @@ update_vsc_pipe(struct tu_cmd_buffer *cmd,
+                    A6XX_VSC_PIPE_DATA_DRAW_STRIDE(cmd->vsc_draw_strm_pitch),
+                    A6XX_VSC_PIPE_DATA_DRAW_LENGTH(cmd->vsc_draw_strm_pitch - VSC_PAD));
+ 
+-   if (CHIP >= A7XX)
++   if (CHIP >= A7XX) {
+       tu_cs_emit_regs(cs, VSC_UNKNOWN_0D08(CHIP, 0));
++      tu_cs_emit_regs(cs, VSC_PIPE_DATA_TESS_STRIDE(CHIP, cmd->vsc_tess_strm_pitch),
++                      VSC_PIPE_DATA_TESS_LENGTH(CHIP, cmd->vsc_tess_strm_pitch - VSC_PAD));
++   }
+ }
+ 
+ static void
+@@ -2678,6 +2701,18 @@ emit_vsc_overflow_test(struct tu_cmd_buffer *cmd, struct tu_cs *cs)
+                       });
+    }
+ 
++   /* The tess stream stays empty without tessellation, so the polling can be skipped. */
++   if (cmd->vsc_tess_strm_pitch && cmd->state.rp.has_tess) {
++      for (int i = 0; i < used_pipe_count; i++) {
++         cs->cond_write(tu_gpuva(global_iova(cmd, vsc_tess_overflow)),
++                        VSC_PIPE_DATA_TESS_SIZE_REG(A7XX, i), {
++                           .function = WRITE_GE,
++                           .ref = cmd->vsc_tess_strm_pitch - VSC_PAD,
++                           .write_data = cmd->vsc_tess_strm_pitch,
++                         });
++      }
++   }
++
+    tu_cs_emit_pkt7(cs, CP_WAIT_MEM_WRITES, 0);
+ }
+ 
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.h b/src/freedreno/vulkan/tu_cmd_buffer.h
+index 84e7eb03c21a..07b0503bd8ea 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.h
++++ b/src/freedreno/vulkan/tu_cmd_buffer.h
+@@ -797,6 +797,8 @@ struct tu_cmd_buffer
+    uint32_t vsc_prim_strm_pitch;
+    uint32_t vsc_draw_strm_offset, vsc_draw_strm_size_offset;
+    uint32_t vsc_prim_strm_offset, vsc_state_offset;
++   uint32_t vsc_tess_strm_pitch;
++   uint32_t vsc_tess_strm_offset, vsc_tess_strm_size_offset;
+    uint64_t vsc_size;
+    bool vsc_initialized;
+ 
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index 8b1166349f2e..cfa432ff701b 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -3106,9 +3106,11 @@ tu_CreateDevice(VkPhysicalDevice physicalDevice,
+    if (TU_DEBUG(GMEM_WARMUP)) {
+       device->vsc_draw_strm_pitch = 0x4000  + VSC_PAD;
+       device->vsc_prim_strm_pitch = 0x80000 + VSC_PAD;
++      device->vsc_tess_strm_pitch = 0x80000 + VSC_PAD;
+    } else {
+       device->vsc_draw_strm_pitch = 0x1000 + VSC_PAD;
+       device->vsc_prim_strm_pitch = 0x4000 + VSC_PAD;
++      device->vsc_tess_strm_pitch = 0x4000 + VSC_PAD;
+    }
+ 
+    if (device->vk.enabled_features.customBorderColors)
+diff --git a/src/freedreno/vulkan/tu_device.h b/src/freedreno/vulkan/tu_device.h
+index ad04ff6654b1..00e51e2501de 100644
+--- a/src/freedreno/vulkan/tu_device.h
++++ b/src/freedreno/vulkan/tu_device.h
+@@ -234,6 +234,9 @@ struct tu6_global
+       uint32_t pad[7];
+    } flush_base[4];
+ 
++   volatile uint32_t vsc_tess_overflow;
++   uint32_t _pad6;
++
+    alignas(16) uint32_t cs_indirect_xyz[12];
+ 
+    uint32_t vsc_state[32];
+@@ -385,6 +388,7 @@ struct tu_device
+ 
+    uint32_t vsc_draw_strm_pitch;
+    uint32_t vsc_prim_strm_pitch;
++   uint32_t vsc_tess_strm_pitch;
+    BITSET_DECLARE(custom_border_color, TU_BORDER_COLOR_COUNT);
+    mtx_t mutex;
+ 
+-- 
+GitLab
+
+
+From 6d0a28675e69a8484785f62c2dd880e6b4af8e1c Mon Sep 17 00:00:00 2001
+From: Danylo Piliaiev <dpiliaiev@igalia.com>
+Date: Wed, 25 Nov 2026 14:01:56 +0100
+Subject: [PATCH 8/8] freedreno/a6xx: Limit the tess factor buffer size to a
+ subdraw on A7XX+
+
+Every patch takes a slot in both tess buffers: ir3_tess_factor_stride()
+bytes in the factor buffer and the TCS output size in the param buffer.
+CP_SET_SUBDRAW_SIZE is set to the number of patches that fit into both,
+but the HW doesn't always respect it:
+- A7XX: within one instance of an instanced draw, the HW splits exactly
+  at CP_SET_SUBDRAW_SIZE, but it packs patches of several consecutive
+  instances into one batch as long as they fit into PC_TF_BUFFER_SIZE.
+- A8XX: each half of the buffers takes PC_TF_BUFFER_SIZE / 2 / factor
+  stride patches, even within a single instance, regardless of
+  CP_SET_SUBDRAW_SIZE.
+
+When the param buffer has space for fewer patches than the factor
+buffer, the TCS of such batches writes past the end of the param buffer.
+
+Emit PC_TF_BUFFER_SIZE together with CP_SET_SUBDRAW_SIZE, like the blob
+that sets it per draw. PC_TF_BUFFER_SIZE then holds exactly one subdraw
+(two on A8XX), so both limits give the same number of patches.
+
+Same as the Turnip fix.
+
+Signed-off-by: Danylo Piliaiev <dpiliaiev@igalia.com>
+---
+ .../drivers/freedreno/a6xx/fd6_draw.cc        | 27 ++++++++++++++-----
+ .../drivers/freedreno/a6xx/fd6_emit.cc        |  7 +----
+ 2 files changed, 21 insertions(+), 13 deletions(-)
+
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_draw.cc b/src/gallium/drivers/freedreno/a6xx/fd6_draw.cc
+index d9840c079624..9c05a71b9dc1 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_draw.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_draw.cc
+@@ -436,17 +436,30 @@ draw_vbos(struct fd_context *ctx, const struct pipe_draw_info *info,
+       draw0.tess_enable = true;
+ 
+       /* maximum number of patches that can fit in tess factor/param buffers */
+-      uint32_t subdraw_size = MIN2(FD6_TESS<CHIP>::FACTOR_SIZE / factor_stride,
+-                                   FD6_TESS<CHIP>::PARAM_SIZE / (emit.hs->output_size * 4));
+-      /* For gen8 tess_bo is sized for two draws, adjust subdraw size accordingly: */
++      uint32_t subdraw_patches = MIN2(FD6_TESS<CHIP>::FACTOR_SIZE / factor_stride,
++                                      FD6_TESS<CHIP>::PARAM_SIZE / (emit.hs->output_size * 4));
++      /* A8XX uses the tess buffers in two halves, each holding one subdraw. */
+       if (CHIP >= A8XX)
+-         subdraw_size /= 2;
++         subdraw_patches /= 2;
+ 
+       /* convert from # of patches to draw count */
+-      subdraw_size *= ctx->patch_vertices;
+-
+       fd_pkt7(cs, CP_SET_SUBDRAW_SIZE, 1)
+-         .add(subdraw_size);
++         .add(subdraw_patches * ctx->patch_vertices);
++
++      /* The HW doesn't always respect the subdraw size:
++       * - A7XX: for instanced draws (instanceCount > 1) it splits the patches of one instance at the subdraw size,
++       *   but packs patches of several consecutive instances into one batch as long as they fit into
++       *   PC_TF_BUFFER_SIZE.
++       * - A8XX: each half of the buffers takes PC_TF_BUFFER_SIZE / 2 / factor stride patches, regardless of the
++       *   subdraw size, even for non-instanced draws.
++       * PC_TF_BUFFER_SIZE then holds exactly one subdraw (two on A8XX), so both limits give the same number of
++       * patches.
++       */
++      if (CHIP >= A7XX) {
++         const uint32_t factor_halves = CHIP >= A8XX ? 2 : 1;
++         fd_pkt4(cs, 1)
++            .add(PC_TF_BUFFER_SIZE(CHIP, factor_halves * subdraw_patches * factor_stride));
++      }
+ 
+       ctx->batch->tessellation = true;
+    }
+diff --git a/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc b/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
+index b184510cf156..325ef85b3225 100644
+--- a/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
++++ b/src/gallium/drivers/freedreno/a6xx/fd6_emit.cc
+@@ -1041,13 +1041,8 @@ fd6_emit_static_context_regs(struct fd_context *ctx, fd_cs &cs)
+    if (CHIP >= A7XX) {
+       crb.add(VPC_UNKNOWN_CNTL(CHIP));
+ 
+-      /* Blob sets these two per draw. */
++      /* Blob sets it per draw. */
+       crb.add(PC_HS_BUFFER_SIZE(CHIP, FD6_TESS<CHIP>::PARAM_SIZE));
+-      /* Blob adds a bit more space ({0x10, 0x20, 0x30, 0x40} bytes)
+-       * but the meaning of this additional space is not known,
+-       * so we play safe and don't add it.
+-       */
+-      crb.add(PC_TF_BUFFER_SIZE(CHIP, FD6_TESS<CHIP>::FACTOR_SIZE));
+ 
+       if (screen->info->props.has_attachment_shading_rate) {
+          for (int i = 0; i < 2; i++) {
+-- 
+GitLab
+
