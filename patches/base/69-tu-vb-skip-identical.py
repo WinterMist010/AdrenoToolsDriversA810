@@ -16,15 +16,23 @@ transitions and UI passes, and a re-bind with identical base/size values
 re-records 8-32 packets + a CP_SET_DRAW_STATE for the GPU to re-fetch.
 
 The emitted dwords depend only on the {base,size} array, so shadow those
-(max_vbs_bound * 12 bytes, MAX_VBS=32 -> 384 B in tu_cmd_state) and skip
+(16 B per binding with padding, MAX_VBS=32 -> 512 B in tu_cmd_state) and skip
 the sub-stream alloc + re-record when unchanged. The shadow is
 invalidated where the group can change behind the bind path's back:
   * tu_CmdExecuteCommands (dirty = ~0u),
   * command buffer begin (state memset; max_vbs_bound reset to 0).
 
-Note the draw-state *emit* at draw time is already skipped through
-TU_CMD_DIRTY_VERTEX_BUFFERS, which this patch simply clears when the
-re-record is elided, so both the CPU and CS cost go away.
+The comparison must run AFTER this call's bindings have been written into
+cmd->state.vb[] (the draw-state allocation sits above that loop in
+tu_CmdBindVertexBuffers2), so the sub-stream allocation is moved down next
+to the record loop and the whole alloc+record block is skipped as a unit.
+The function is never left early: whatever follows the record loop (e.g.
+the dynamic vertex-binding-stride update) still runs on every call.  The
+recorded binding count is shadowed too, since a grown max_vbs_bound needs a
+larger draw state even when every {base,size} compares equal.
+
+TU_CMD_DIRTY_VERTEX_BUFFERS is simply not set again when the re-record is
+elided, so both the CPU and CS cost go away.
 
 Gated on TU_VB_SKIP_IDENTICAL (default true) for on-device A/B.
 
@@ -54,6 +62,7 @@ H_NEW = (
     "      uint64_t base;\n"
     "      uint32_t size;\n"
     "   } vb_shadow[MAX_VBS];\n"
+    "   uint32_t vb_shadow_count;\n"
     "   bool vb_shadow_valid;\n"
     "\n"
     "   uint32_t max_vbs_bound;\n"
@@ -66,40 +75,9 @@ BIND_OLD = (
     "      tu_cs_draw_state(&cmd->sub_cs, &cs, cmd->state.vertex_buffers.size).iova;\n"
 )
 BIND_NEW = (
-    "   {\n"
-    "      /* TU_VB_SKIP_IDENTICAL: the emitted dwords depend only on the\n"
-    "       * {base,size} array, so a re-bind with identical values does not\n"
-    "       * need a new sub-stream or a re-fetch on the GPU.  Strides are\n"
-    "       * dynamic state, not part of this draw state.\n"
-    "       */\n"
-    "      static int skip_identical = -1;\n"
-    "      if (skip_identical < 0)\n"
-    "         skip_identical = debug_get_bool_option(\n"
-    "            \"TU_VB_SKIP_IDENTICAL\", true);\n"
-    "\n"
-    "      bool same = skip_identical && cmd->state.vb_shadow_valid &&\n"
-    "         cmd->state.max_vbs_bound ==\n"
-    "            MAX2(cmd->state.max_vbs_bound, firstBinding + bindingCount);\n"
-    "      if (same) {\n"
-    "         for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {\n"
-    "            if (cmd->state.vb[i].base != cmd->state.vb_shadow[i].base ||\n"
-    "                cmd->state.vb[i].size != cmd->state.vb_shadow[i].size) {\n"
-    "               same = false;\n"
-    "               break;\n"
-    "            }\n"
-    "         }\n"
-    "      }\n"
-    "      /* i-th bindings just written by this call still match the shadow\n"
-    "       * iff they already held these values; the loop above covers that\n"
-    "       * because the writes land in vb[] before the compare.\n"
-    "       */\n"
-    "      if (same)\n"
-    "         return;\n"
-    "   }\n"
-    "\n"
-    "   cmd->state.vertex_buffers.size = 4 * cmd->state.max_vbs_bound;\n"
-    "   cmd->state.vertex_buffers.iova =\n"
-    "      tu_cs_draw_state(&cmd->sub_cs, &cs, cmd->state.vertex_buffers.size).iova;\n"
+    "   /* TU_VB_SKIP_IDENTICAL: the draw-state allocation moved below the\n"
+    "    * vb[] update so it can be skipped when nothing changed.\n"
+    "    */\n"
 )
 
 # Record the shadow where the recorded state is finished.
@@ -113,18 +91,47 @@ RECORD_OLD = (
     "   cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;\n"
 )
 RECORD_NEW = (
-    "   for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {\n"
-    "      tu_cs_emit_regs(&cs,\n"
-    "                      A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = cmd->state.vb[i].base),\n"
-    "                      A6XX_VFD_VERTEX_BUFFER_SIZE(i, cmd->state.vb[i].size));\n"
+    "   /* TU_VB_SKIP_IDENTICAL: vb[] now holds this call's values.  The\n"
+    "    * emitted dwords depend only on the {base,size} array and the bound\n"
+    "    * count (strides are dynamic state), so if both match what was last\n"
+    "    * recorded, keep the existing draw state instead of a new sub-stream.\n"
+    "    */\n"
+    "   static int skip_identical = -1;\n"
+    "   if (skip_identical < 0)\n"
+    "      skip_identical = debug_get_bool_option(\n"
+    "         \"TU_VB_SKIP_IDENTICAL\", true);\n"
+    "\n"
+    "   bool vb_same = skip_identical && cmd->state.vb_shadow_valid &&\n"
+    "      cmd->state.vb_shadow_count == cmd->state.max_vbs_bound;\n"
+    "   for (uint32_t i = 0; vb_same && i < cmd->state.max_vbs_bound; i++) {\n"
+    "      if (cmd->state.vb[i].base != cmd->state.vb_shadow[i].base ||\n"
+    "          cmd->state.vb[i].size != cmd->state.vb_shadow[i].size)\n"
+    "         vb_same = false;\n"
     "   }\n"
     "\n"
-    "   /* TU_VB_SKIP_IDENTICAL: remember what we recorded. */\n"
-    "   cmd->state.vb_shadow_valid = true;\n"
-    "   memcpy(cmd->state.vb_shadow, cmd->state.vb,\n"
-    "          sizeof(cmd->state.vb));\n"
+    "   if (!vb_same) {\n"
+    "      cmd->state.vertex_buffers.size = 4 * cmd->state.max_vbs_bound;\n"
+    "      cmd->state.vertex_buffers.iova =\n"
+    "         tu_cs_draw_state(&cmd->sub_cs, &cs,\n"
+    "                          cmd->state.vertex_buffers.size).iova;\n"
     "\n"
-    "   cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;\n"
+    "      for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {\n"
+    "         tu_cs_emit_regs(&cs,\n"
+    "                         A6XX_VFD_VERTEX_BUFFER_BASE(i, .qword = cmd->state.vb[i].base),\n"
+    "                         A6XX_VFD_VERTEX_BUFFER_SIZE(i, cmd->state.vb[i].size));\n"
+    "      }\n"
+    "\n"
+    "      /* Remember what was recorded (field-wise: do not assume the\n"
+    "       * layout of vb[] matches the shadow). */\n"
+    "      for (uint32_t i = 0; i < cmd->state.max_vbs_bound; i++) {\n"
+    "         cmd->state.vb_shadow[i].base = cmd->state.vb[i].base;\n"
+    "         cmd->state.vb_shadow[i].size = cmd->state.vb[i].size;\n"
+    "      }\n"
+    "      cmd->state.vb_shadow_count = cmd->state.max_vbs_bound;\n"
+    "      cmd->state.vb_shadow_valid = true;\n"
+    "\n"
+    "      cmd->state.dirty |= TU_CMD_DIRTY_VERTEX_BUFFERS;\n"
+    "   }\n"
 )
 
 # Secondaries and cmd-buffer begin: forget the shadow.
@@ -189,7 +196,7 @@ def main():
     cc = cc.replace(EXEC_OLD, EXEC_NEW, 1)
     cc = cc.replace(BEGIN_OLD, BEGIN_NEW, 1)
 
-    if MARKER not in h or cc.count(MARKER) < 5:
+    if MARKER not in h or cc.count(MARKER) < 4:
         return warn("replacement did not take; skipped")
 
     try:
