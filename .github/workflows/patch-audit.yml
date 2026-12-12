@@ -13,49 +13,45 @@ concurrency:
   group: patch-audit-${{ github.ref }}
   cancel-in-progress: true
 
-env:
-  PINNED_MESA_REF: 8d2f221fb675f26970e3b22b6d65bec5a3ef4e1d
-  PINNED_FORK_REF: 65ea0568d4c3e497d85942dc30b5cfe4b214e1f2
-
 jobs:
   strict-apply:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: upstream
+            builder: upstream_patches.sh
+            notes: upstream
+          - variant: fork
+            builder: turnip_builder_new.sh
+            notes: new
     runs-on: ubuntu-24.04
     steps:
-    - name: Checkout repo
-      uses: actions/checkout@v4
+    - uses: actions/checkout@v4
 
-    - name: Install Python deps
-      run: pip install --user --break-system-packages mako pyyaml
-
-    - name: Compile every patch script
+    - name: Check scripts and release catalogue
+      env:
+        VARIANT: ${{ matrix.notes }}
+        CHECK_CATALOGUE: 1
       run: |
-        python3 -m py_compile patches/base/*.py patches/fork/*.py patches/optional/*.py
+        python3 -m py_compile patches/{base,fork,optional}/*.py
+        bash .github/scripts/generate-release-notes.sh
 
-    - name: Apply every patch strictly and check Python idempotency
+    - name: Apply patches strictly and check Python idempotency
       env:
         PATCH_ONLY: 1
         PY_IDEMPOTENCY_CHECK: 1
-        MESA_REF: ${{ env.PINNED_MESA_REF }}
-      run: bash ./upstream_patches.sh
+      run: bash "./${{ matrix.builder }}"
 
-    - name: Generate the freedreno device table
+    - name: Check generated device table
       run: |
-        cd turnip_workdir/mesa
-        mkdir -p /tmp/fdregs
+        python3 -m pip install --user --break-system-packages mako pyyaml
+        cd "turnip_workdir/mesa-${{ matrix.variant }}"
         python3 src/freedreno/registers/gen_header.py \
           --rnn src/freedreno/registers \
-          --xml src/freedreno/registers/adreno/a6xx.xml py-defines > /tmp/fdregs/a6xx.py
-        python3 src/freedreno/common/freedreno_devices.py -p /tmp/fdregs > /tmp/freedreno_devices.h
-        test -s /tmp/freedreno_devices.h
-        python3 - <<'PY'
-        import re
-        text = open('/tmp/freedreno_devices.h').read()
-        ids = re.findall(r'\{\s*\{0,\s*(0x[0-9a-fA-F]+)\}', text)
-        dupes = sorted({i for i in ids if ids.count(i) > 1})
-        if dupes:
-            raise SystemExit('duplicate GPU ids: ' + ', '.join(dupes))
-        print(f'{len(ids)} GPU ids, no duplicates')
-        PY
+          --xml src/freedreno/registers/adreno/a6xx.xml py-defines > "$RUNNER_TEMP/a6xx.py"
+        python3 src/freedreno/common/freedreno_devices.py -p "$RUNNER_TEMP" > "$RUNNER_TEMP/devices.h"
+        python3 "$GITHUB_WORKSPACE/.github/scripts/check-devices.py" "${{ matrix.variant }}" < "$RUNNER_TEMP/devices.h"
 
   build:
     if: github.event_name == 'workflow_dispatch'
@@ -69,31 +65,20 @@ jobs:
     - name: Checkout repo
       uses: actions/checkout@v4
 
-    - name: Prepare environment
-      run: |
-        sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-        sudo apt update
-        sudo apt install build-essential flex bison glslang-tools
-        sudo apt install meson
-
-    - name: Ensure meson >= 1.7.0
-      run: |
-        pip install --user --break-system-packages --upgrade "meson>=1.7.0" 2>/dev/null \
-        || pip3 install --user --break-system-packages --upgrade "meson>=1.7.0"
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
+    - uses: ./.github/actions/prepare-turnip
+      with:
+        variant: ${{ matrix.variant }}
 
     - name: Build upstream (-U)
       if: matrix.variant == 'upstream'
       env:
         BUILD_VERSION: audit-upstream
-        MESA_REF: ${{ env.PINNED_MESA_REF }}
       run: bash ./upstream_patches.sh
 
     - name: Build fork (-N)
       if: matrix.variant == 'fork'
       env:
         BUILD_VERSION: audit-fork
-        MESA_FORK_REF: ${{ env.PINNED_FORK_REF }}
       run: bash ./turnip_builder_new.sh
 
     - name: Upload artifact

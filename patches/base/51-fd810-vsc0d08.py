@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-# Replaces 51-fd810-blob.py (that script overwrites the whole A810 add_gpus block
-# and would clobber the a8xx_810 props in a8xx.patch).
-"""FD810: emit VSC_UNKNOWN_0D08 from the per-GPU prop (A810 blob traces write 1).
+"""Emit VSC_UNKNOWN_0D08 from the device property added by patch 0000.
 
-Needs a8xx.patch applied first (adds props.vsc_unknown_0d08 and a8xx_810 sets it to 1).
-Run from the Mesa source root. Idempotent; warns and skips if anchors are missing.
+The pinned A8XX configuration defaults to zero. Setting it to one can
+break GMEM rendering on A810.
 """
 import re
 import sys
@@ -30,7 +28,7 @@ def main():
         print(f"{NAME}: already applied")
         return 0
     if "vsc_unknown_0d08" not in dev_info:
-        print(f"{NAME}: WARNING props.vsc_unknown_0d08 missing (apply a8xx.patch first); skipped")
+        print(f"{NAME}: WARNING props.vsc_unknown_0d08 missing (apply 0000-a8xx-device-config.patch first); skipped")
         return 0
 
     # Use whichever physical_device accessor this tree already uses.

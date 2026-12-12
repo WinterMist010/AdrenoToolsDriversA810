@@ -1,0 +1,29 @@
+name: Prepare Turnip build
+description: Install host tools and reuse the Android toolchain and compiled objects
+inputs:
+  variant:
+    description: Build variant for the compiler cache
+    default: release
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential flex bison glslang-tools ninja-build ccache pkg-config
+        python3 -m venv "$RUNNER_TEMP/turnip-env"
+        "$RUNNER_TEMP/turnip-env/bin/python" -m pip install 'meson>=1.7' mako pyyaml packaging
+        echo "$RUNNER_TEMP/turnip-env/bin" >> "$GITHUB_PATH"
+        echo "CCACHE_DIR=$RUNNER_TEMP/turnip-ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=500M" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+    - uses: actions/cache@v4
+      with:
+        path: turnip_workdir/android-ndk-r29
+        key: android-ndk-r29-${{ runner.os }}-${{ runner.arch }}
+    - uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/turnip-ccache
+        key: ccache-r29-${{ github.workflow }}-${{ inputs.variant }}-${{ github.sha }}
+        restore-keys: |
+          ccache-r29-${{ github.workflow }}-${{ inputs.variant }}-

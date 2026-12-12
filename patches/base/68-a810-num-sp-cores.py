@@ -29,10 +29,6 @@ This patch:
 The GMEM/VPC/CCU layout math is untouched (num_sp_cores does not feed the
 cache layout), so 0016's fit-check still governs the memory config.
 
-Env TU_A810_SP_CORES (default 2) lets the SP count be A/B'd at runtime
-without rebuilding when combined with FD_DEV_FEATURES overrides; the
-default matches the hardware topology report.
-
 Runs from the Mesa source root after 0000-a8xx-device-config.patch.
 Idempotent; warns and skips on anchor drift.
 """
@@ -78,21 +74,19 @@ def main():
     except OSError as e:
         return warn(f"cannot read source files: {e}")
 
-    if MARKER in dev_py:
-        print(f"{NAME}: already applied ({MARKER} present)")
-        return 0
-
-    def a810_has_sp_override(txt):
-        """True when the A810/812 entry already sets num_sp_cores (the
-        A5xx entries legitimately say num_sp_cores = 2 elsewhere)."""
-        idx = txt.find(ENTRY)
-        if idx < 0:
-            return False
-        end = txt.find("\n    ))", idx)
-        return "num_sp_cores" in txt[idx:end if end > 0 else idx + 1500]
-
-    if a810_has_sp_override(devices):
-        print(f"{NAME}: already applied (A810 entry override present)")
+    if devices.count(ENTRY) != 1:
+        return warn("A810/812 entry missing or ambiguous")
+    start = devices.index(ENTRY)
+    end = devices.find("\n    ))", start)
+    ccu = "        num_ccu = 1,\n"
+    if end < 0 or devices[start:end].count(ccu) != 1:
+        return warn("expected one CCU in A810/812 entry")
+    entry = devices[start:end]
+    if MARKER in dev_py or "num_sp_cores" in entry:
+        if (SIG_NEW not in dev_py or PASS_OLD in dev_py or
+                ccu + SP_LINE not in entry or entry.count("num_sp_cores") != 1):
+            return warn("incomplete or conflicting SP override")
+        print(f"{NAME}: already applied")
         return 0
 
     for path, text, old, what in (
@@ -107,15 +101,7 @@ def main():
     dev_py = dev_py.replace(PASS_OLD, PASS_NEW, 1)
     compile(dev_py, DEV_PY, "exec")
 
-    if devices.count(ENTRY) != 1:
-        return warn("A810/812 add_gpus entry not found or not unique")
-    idx = devices.find(ENTRY)
-    nccu = devices.find("        num_ccu = 1,\n", idx)
-    if nccu < 0:
-        return warn("A810 num_ccu line not found")
-    ins = nccu + len("        num_ccu = 1,\n")
-    if "num_sp_cores" not in devices[ins:ins + 400]:
-        devices = (devices[:ins] + SP_LINE + devices[ins:])
+    devices = devices[:start] + entry.replace(ccu, ccu + SP_LINE) + devices[end:]
     compile(devices, DEVICES, "exec")
 
     try:

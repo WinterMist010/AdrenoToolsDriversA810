@@ -10,7 +10,7 @@
 # "body_path".
 #
 # Usage:
-#   VARIANT=new BUILD_VERSION=3 .github/scripts/generate-release-notes.sh [out.md]
+#   VARIANT=new BUILD_VERSION=3N .github/scripts/generate-release-notes.sh [out.md]
 #
 # Environment:
 #   VARIANT           "new"      -> turnip_builder_new.sh (-N, new-a810 branch)
@@ -20,15 +20,17 @@
 #                     .github/release-notes/changes.md when non-empty.
 #   RELEASE_PREV_TAG  Optional previous tag for the changelog. Defaults to the
 #                     nearest tag reachable from HEAD (git describe).
-#   ARTIFACTS         Optional space separated list of built .zip files; each
-#                     one that exists is listed with its size and SHA-256.
+#   ARTIFACTS         Optional space separated list of built .zip files; missing files fail generation.
+#   PATCH_SET         Space separated patch directories, defaults to base or fork.
+#   CHECK_CATALOGUE   Set to 1 to reject patches without descriptions.
 #   MESA_VERSION      Optional Mesa version string, e.g. 26.3.0.
 #   MESA_COMMIT       Optional Mesa source commit (short sha).
 #   VULKAN            Optional Vulkan version, e.g. 1.4.368. The builders
 #                     export this from include/vulkan/vulkan_core.h.
 #   BUILD_DATE        Optional build date (defaults to today, UTC).
 #
-set -uo pipefail
+set -euo pipefail
+export LC_ALL=C
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
@@ -53,9 +55,10 @@ CHANGES_FILE="$repo_root/.github/release-notes/changes.md"
 # with no explanation. Values may span multiple lines.
 # ---------------------------------------------------------------------------
 declare -A DESC=(
+  ["0000-a722-remove-shadowed-entry.patch"]="Remove the duplicate A722 mappings. Keep the fork’s existing first-match FD722 configuration with sysmem rendering."
   # --- patches/base - applied to upstream Mesa by upstream_patches.sh ------
   ["0000-a8xx-device-config.patch"]="A8XX device table: a8xx_810 group (blob-sized sysmem/GMEM VPC and CCU caches, 576 KiB layout validation), A810/A812 KGSL chip IDs, A829 cache tuning, and A8XX defaults such as disable_concurrent_binning. GMEM size is taken from upstream's A6xxGPUInfo argument, not duplicated in props. (whitebelyash, DVD, WinterMist010)"
-  ["0000-a8xx-tu-workarounds.patch"]="A8XX driver workarounds: DECK_EMU spoof (\`TU_DEBUG=deck_emu\`), disable_gmem plumbing, per-GPU concurrent-binning opt-out (override with \`FD_DEV_FEATURES=disable_concurrent_binning=0\`), FDM/sample-interp gating for A810/A812/A825/A829/A830, A810/A812 descriptor-prefetch disable, and ir3 UBO range coalescing. Dead LLM-generated per-GPU profile helpers are not included. (whitebelyash, DVD, WinterMist010)"
+  ["0000-a8xx-tu-workarounds.patch"]="A8XX driver workarounds: DECK_EMU spoof (\`TU_DEBUG=deck_emu\`), disable_gmem plumbing, per-GPU concurrent-binning opt-out (override with \`FD_DEV_FEATURES=disable_concurrent_binning=0\`), FDM/sample-interp gating for A810/A812/A825/A829/A830, A810/A812 descriptor-prefetch disable, and ir3 UBO range coalescing. (whitebelyash, DVD, WinterMist010)"
   ["0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch"]="Emulate \`VK_EXT_mesh_shader\` with compute shaders - runs titles that require mesh shaders on hardware without native support (mesh series)"
   ["0001A-tu-Mark-compute-state-stale-when-a-secondary-execute.patch"]="mesh: mark the primary's compute state stale after a secondary \`vkCmdExecuteCommands\` so the next dispatch re-emits its state (mesh series)"
   ["0001B-tu-mesh-Size-chunk-tables-per-pipeline-and-advertise.patch"]="mesh: size the chunk tables per pipeline and advertise the resulting limits (mesh series)"
@@ -75,72 +78,53 @@ declare -A DESC=(
   ["0015-tu-Avoid-emitting-the-MSAA-registers-twice.patch"]="tu: don't emit the six MSAA registers twice for the same draw when the line-mode MSAA disable state changed (whitebelyash/mesa-unified#12)"
   ["0016-freedreno-Reject-A8XX-cache-layouts-that-do-not-fit-GMEM.patch"]="freedreno: refuse to build an A8XX cache layout whose per-CCU VPC/CCU reservations do not fit in GMEM - the depth offset underflows and the GPU renders black (this is how the A810 sizes were derived)"
   ["0017-ir3-Broadcast-subgroup-shuffles-with-a-uniform-index.patch"]="ir3: lower a uniform \`subgroupShuffle\` index to a broadcast and serve equal source indices together instead of looping over every relative offset; with half-wave subgroups that loop ran ~32 iterations per shuffle. Opt-in until tested: \`TU_IR3_SHUFFLE_BROADCAST=1\` (Droid-Deck/Drivers)"
-  ["51-fd810-vsc0d08.py"]="Python patch: emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (A810 blob traces write 1). Runs after the A8XX config patches (WinterMist010)"
-  ["52-a8xx-resolve-cr-cntl.py"]="Python patch: emit \`REG_A8XX_RB_RESOLVE_CR_CNTL=1\` in the context preamble, matching proprietary A8XX blob captures (initialises the color/clear resolve block) (Vauzi-17)"
-  ["54-a8xx-sp-hysteresis.py"]="Python patch: initialise the Shader-Processor hysteresis thresholds. Stops SP ALU clusters power-gating between draws, cutting wake-up latency in draw-heavy workloads (Vauzi-17)"
-  ["55-a8xx-sp-hysteresis-gs-hs-ds.py"]="Python patch: complete the A8XX Shader-Processor hysteresis set by initialising SP_HS/SP_DS/SP_GS_HYSTERESIS (54 only covered PS/VS/CS). Keeps tessellation/geometry ALU clusters warm, same latency win as 54 for tess/GS-heavy titles"
-  ["56-a8xx-sp-hysteresis-tune.py"]="Python patch: make the SP hysteresis thresholds per-GPU props and tune A810 to the blob-observed upper range (PS 0x3000, others 0x1000). Other A8xx parts keep the driver defaults"
-  ["57-tu-sysmem-wfi-relax.py"]="Python patch: on A8XX, use CP_WAIT_FOR_ME instead of a full WFI on the sysmem subpass-slice wait, so the CP does not drain the shader cores on every subpass (\`TU_SYSMEM_RELAX_WFI=false\` restores WFI) (Vauzi-17)"
-  ["58-tu-lrz-preserve-fs-sideeffects.py"]="Python patch: opt-in LRZ heuristic - temporarily disable LRZ for a single FS-depth-write draw instead of invalidating it for the whole pass. Off by default (\`TU_LRZ_PRESERVE_FS_SIDEEFFECTS=true\` enables it) (Vauzi-17)"
-  ["59-tu-draw-state-skip-identical.py"]="Python patch: skip re-emitting a dynamic draw state (and its CP_SET_DRAW_STATE) when the emitted words are byte-identical to the active one. Cuts CP/packet churn in draw-call-heavy workloads (\`TU_DRAW_STATE_SKIP_IDENTICAL\`) (Vauzi-17)"
-  ["60-ir3-sched-prefer-lower-live.py"]="Python patch: ir3 scheduler prefers ready instructions with a lower live-register effect when breaking ties under pressure, reducing spikes past the small A810/A812 GPR budget (\`TU_IR3_SCHED_LOWER_LIVE\`) (Vauzi-17)"
-  ["61-a8xx-lrz-bidir-disable.py"]="Python patch: set GRAS_SC_BIN_CNTL.FORCE_BI_DIR_LRZ_DISABLE on A8XX sysmem and LRZ-disabled passes, matching blob-captured LRZ coherence (Vauzi-17)"
-  ["62-a8xx-lrz-color-comp-mask.py"]="Python patch: emit GRAS_LRZ_COLOR_COMP_MASK with the MRT write masks on A8XX so early-Z LRZ culling stays coherent across multi-MRT / disabled-attachment draws (Vauzi-17)"
-  ["63-autotune-gmem-tile-overhead.py"]="Python patch: charges per-tile GMEM overhead and an optional margin in tu_autotune's bandwidth model (\`TU_AT_GMEM_TILE_OVERHEAD\`); A810 activates the 8192-byte value."
-  ["64-tu-pipeline-draw-state-skip-identical.py"]="Python patch: skips re-emitting identical pipeline draw-state groups on same-object rebinds (\`TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL\`, default true)."
-  ["65-a8xx-sysmem-resolve-wfi-relax.py"]="Python patch: extends 57's sysmem WFI relaxation to the resolve/unresolve paths; reuses the \`TU_SYSMEM_RELAX_WFI\` knob."
-  ["66-tu-desc-sets-skip-identical.py"]="Python patch: skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
-  ["perf-kgsl-pwr-constraint.py"]="Python patch: pins the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak clocks (Vauzi-17)."
-  ["a825_entry.py"]="Python patch: add whitebelyash's A825 entry only when the Mesa base does not have one. Current main already ships A825, and the new-a810 fork has its own, so this is a no-op there; it exists for older/pinned bases."
-  ["a8xx_no_double_threadsize.py"]="Python patch: keep \`a8xx_base.supports_double_threadsize = False\`. A8XX has no THREAD128; turning it on breaks subgroup/reconvergence compute tests on A830. Idempotent guard around the gen8 config patch."
-  ["a8xx_shared_mem.py"]="Python patch: increase \`cs_shared_mem_size\` from 32*1024 to 64*1024 - robust global replace of whitebelyash's mesa-unified shared-mem bump, idempotent against context drift (WinterMist010)"
-  ["add_ubwc_swapchain_usage.py"]="Python patch: request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
+  ["51-fd810-vsc0d08.py"]="emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (default 0, setting 1 can break GMEM on A810). Runs after the A8XX config patches (WinterMist010)"
+  ["52-a8xx-resolve-cr-cntl.py"]="emit \`REG_A8XX_RB_RESOLVE_CR_CNTL=1\` in the context preamble, matching proprietary A8XX blob captures (initialises the color/clear resolve block) (Vauzi-17)"
+  ["54-a8xx-sp-hysteresis.py"]="initialise the Shader-Processor hysteresis thresholds. Stops SP ALU clusters power-gating between draws, cutting wake-up latency in draw-heavy workloads (Vauzi-17)"
+  ["55-a8xx-sp-hysteresis-gs-hs-ds.py"]="complete the A8XX Shader-Processor hysteresis set by initialising SP_HS/SP_DS/SP_GS_HYSTERESIS (54 only covered PS/VS/CS). Keeps tessellation/geometry ALU clusters warm, same latency win as 54 for tess/GS-heavy titles"
+  ["56-a8xx-sp-hysteresis-tune.py"]="make the SP hysteresis thresholds per-GPU props and tune A810 to the blob-observed upper range (PS 0x3000, others 0x1000). Other A8xx parts keep the driver defaults"
+  ["57-tu-sysmem-wfi-relax.py"]="on A8XX, use CP_WAIT_FOR_ME instead of a full WFI on the sysmem subpass-slice wait, so the CP does not drain the shader cores on every subpass (\`TU_SYSMEM_RELAX_WFI=false\` restores WFI) (Vauzi-17)"
+  ["58-tu-lrz-preserve-fs-sideeffects.py"]="opt-in LRZ heuristic - temporarily disable LRZ for a single FS-depth-write draw instead of invalidating it for the whole pass. Off by default (\`TU_LRZ_PRESERVE_FS_SIDEEFFECTS=true\` enables it) (Vauzi-17)"
+  ["59-tu-draw-state-skip-identical.py"]="skip re-emitting a dynamic draw state (and its CP_SET_DRAW_STATE) when the emitted words are byte-identical to the active one. Cuts CP/packet churn in draw-call-heavy workloads (\`TU_DRAW_STATE_SKIP_IDENTICAL\`) (Vauzi-17)"
+  ["60-ir3-sched-prefer-lower-live.py"]="ir3 scheduler prefers ready instructions with a lower live-register effect when breaking ties under pressure, reducing spikes past the small A810/A812 GPR budget (\`TU_IR3_SCHED_LOWER_LIVE\`) (Vauzi-17)"
+  ["61-a8xx-lrz-bidir-disable.py"]="set GRAS_SC_BIN_CNTL.FORCE_BI_DIR_LRZ_DISABLE on A8XX sysmem and LRZ-disabled passes, matching blob-captured LRZ coherence (Vauzi-17)"
+  ["62-a8xx-lrz-color-comp-mask.py"]="emit GRAS_LRZ_COLOR_COMP_MASK with the MRT write masks on A8XX so early-Z LRZ culling stays coherent across multi-MRT / disabled-attachment draws (Vauzi-17)"
+  ["63-autotune-gmem-tile-overhead.py"]="charges per-tile GMEM overhead and an optional margin in tu_autotune's bandwidth model (\`TU_AT_GMEM_TILE_OVERHEAD\`); A810 activates the 8192-byte value."
+  ["64-tu-pipeline-draw-state-skip-identical.py"]="skips re-emitting identical pipeline draw-state groups on same-object rebinds (\`TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL\`, default true)."
+  ["65-a8xx-sysmem-resolve-wfi-relax.py"]="extends 57's sysmem WFI relaxation to the resolve/unresolve paths; reuses the \`TU_SYSMEM_RELAX_WFI\` knob."
+  ["66-tu-desc-sets-skip-identical.py"]="skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
+  ["perf-kgsl-pwr-constraint.py"]="pins the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak clocks (Vauzi-17)."
+  ["a825_entry.py"]="add whitebelyash's A825 entry only when the Mesa base does not have one. Current main already ships A825, and the new-a810 fork has its own, so this is a no-op there; it exists for older/pinned bases."
+  ["a8xx_no_double_threadsize.py"]="keep \`a8xx_base.supports_double_threadsize = False\`. A8XX has no THREAD128; turning it on breaks subgroup/reconvergence compute tests on A830. Idempotent guard around the gen8 config patch."
+  ["67-a8xx-fs-wave-pair-occupancy.py"]="Model paired fragment wave dispatch on A8XX and 32 resident waves on A810/812. Test with \`FD_DEV_FEATURES=has_fs_wave_pair_mode=0\` and a fresh shader cache."
+  ["68-a810-num-sp-cores.py"]="Size private memory for two shader processor cores on A810/812 while keeping one CCU and the 576 KiB GMEM layout."
+  ["69-tu-vb-skip-identical.py"]="Reuse unchanged vertex-buffer bindings while updating dynamic strides. Set \`TU_VB_SKIP_IDENTICAL=false\` to record every bind."
+  ["a8xx_shared_mem.py"]="Raise compute shared memory from 32 to 64 KiB on A8XX (whitebelyash)."
+  ["add_ubwc_swapchain_usage.py"]="request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
 
   # --- patches/optional - never applied by the release builders ------------
-  ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="OPT-IN, NOT APPLIED. tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop. Other A8XX trees dropped this after it broke the Linux driver on some A840 devices; keep it off until device-tested. (maxjivi05)"
-  ["a810-alt-tiling.py"]="OPT-IN, NOT APPLIED. Python patch: A/B toggle for the A810 \`tile_align_*\` values (64x32 vs Vauzi-17's blob 32x16). Run it again to flip back. Needs on-device measurement."
+  ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop. Other A8XX trees dropped this after it broke the Linux driver on some A840 devices; keep it off until device-tested. (maxjivi05)"
+  ["a810-alt-tiling.py"]="A/B toggle for the A810 \`tile_align_*\` values (64x32 vs Vauzi-17's blob 32x16). Run it again to flip back. Needs on-device measurement."
 
-  # --- optional is listed separately; no sync patch stack ships any more ----
 )
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-describe() { printf '%s' "${DESC[$1]:-}"; }
-
-# Any .patch/.diff/.py in the directory? (skips the *.off.txt parked patches)
-has_patches() {
-  local dir="$1" f
-  for f in "$dir"/*.patch "$dir"/*.diff "$dir"/*.py; do
-    [ -e "$f" ] && return 0
-  done
-  return 1
-}
-
-# Print "- `name`" bullets with an indented description, sorted by name across
-# all extensions so numbered series stay in order.
+# Match the builder's extension groups and bytewise order.
 list_patches() {
-  local dir="$1" f name desc
-  while IFS= read -r f; do
-    [ -e "$f" ] || continue
-    case "$f" in *Zone.Identifier*) continue ;; esac
-    name="$(basename "$f")"
-    desc="$(describe "$name")"
-    printf -- '- `%s`\n' "$name"
-    if [ -n "$desc" ]; then
-      printf '%s\n' "$desc" | sed 's/^/  /'
+  local dir="$repo_root/patches/$1" f name desc count=0
+  for f in "$dir"/*.patch "$dir"/*.diff "$dir"/*.py; do
+    [[ -f "$f" ]] || continue
+    name="${f##*/}"
+    desc="${DESC[$name]:-}"
+    if [[ -z "$desc" ]]; then
+      echo "Missing patch description for $name" >&2
+      if [[ "${CHECK_CATALOGUE:-0}" == 1 ]]; then return 1; fi
+      desc="${name%.*}"
+      desc="${desc//-/ }"
     fi
-  done < <(ls -1 "$dir"/*.patch "$dir"/*.diff "$dir"/*.py 2>/dev/null | sort)
-}
-
-count_patches() {
-  local dir="$1" f n=0
-  while IFS= read -r f; do
-    [ -e "$f" ] || continue
-    case "$f" in *Zone.Identifier*) continue ;; esac
-    n=$((n + 1))
-  done < <(ls -1 "$dir"/*.patch "$dir"/*.diff "$dir"/*.py 2>/dev/null | sort)
-  printf '%s' "$n"
+    printf -- '- `%s` — %s\n' "$name" "$desc"
+    ((++count))
+  done
+  if (( !count )); then echo "No patches in $dir" >&2; return 1; fi
 }
 
 # git remote ("git@github.com:o/r.git", "ssh://git@host/o/r", "https://...")
@@ -160,97 +144,28 @@ remote_to_web() {
 # ---------------------------------------------------------------------------
 case "$VARIANT" in
   upstream)
-    VARIANT_LABEL="upstream Mesa + patches (\`-U\`)"
-    BUILDER="upstream_patches.sh"
-    SOURCE="[upstream Mesa](https://gitlab.freedesktop.org/mesa/mesa) + \`patches/base\`"
-    MESA_BASE="Mesa 27.0.0 (pinned compile-tested commit)"
-    VULKAN="${VULKAN:-1.4.368}"
-    PRIMARY_TITLE="Base patches - \`patches/base\`"
-    PRIMARY_DIR="$repo_root/patches/base"
-    PRIMARY_NOTE="Applied to the pinned Mesa commit in file-name order: \`*.patch\` / \`*.diff\` strictly via \`git apply\`/\`git am\`, then the \`*.py\` scripts. Any reject or skipped anchor fails the build."
-    SYNC_DIR_NAME=""
-    SYNC_DIR=""
-    SYNC_NOTE=""
-    BRANCH_EQUIV="no"
-    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`"
+    SOURCE="Upstream Mesa (-U)"
+    PATCH_SET="${PATCH_SET:-base}"
     ;;
-  new|*)
-    VARIANT="new"
-    VARIANT_LABEL="fork / \`new-a810\` (\`-N\`)"
-    BUILDER="turnip_builder_new.sh"
-    SOURCE="\`new-a810\` fork of mist-mesa-unified, pinned by commit"
-    MESA_BASE="Mesa 26.3.0 (pinned fork commit)"
-    VULKAN="${VULKAN:-1.4.363}"
-    PRIMARY_TITLE="Fork patches - \`patches/fork\`"
-    PRIMARY_DIR="$repo_root/patches/fork"
-    PRIMARY_NOTE="Applied on top of the pinned \`new-a810\` commit with strict \`git apply\`. The A8XX device configs and most workarounds live in the fork tree itself."
-    SYNC_DIR_NAME=""
-    SYNC_DIR=""
-    SYNC_NOTE=""
-    BRANCH_EQUIV="yes"
-    ZIP_NAMES="\`Turnip-A81X-V${BUILD_VERSION}.zip\`"
+  new)
+    SOURCE="Fork (-N) · \`${MESA_FORK_REPO:-WinterMist010/mist-mesa-unified}\`"
+    PATCH_SET="${PATCH_SET:-fork}"
     ;;
+  *) echo "Unknown variant: $VARIANT" >&2; exit 1 ;;
 esac
-
-# ---------------------------------------------------------------------------
-# Build the patch lists
-# ---------------------------------------------------------------------------
-PRIMARY_COUNT="$(count_patches "$PRIMARY_DIR")"
-if [ "$PRIMARY_COUNT" -gt 0 ]; then
-  PRIMARY_LIST="$(list_patches "$PRIMARY_DIR")"
-elif [ "$VARIANT" = "new" ]; then
-  PRIMARY_LIST="_No \`patches/fork\` patches - the A8XX device configs and workarounds ship inside the \`new-a810\` branch, see **Baked into the new-a810 branch** below._"
-else
-  PRIMARY_LIST="_No base patches found._"
-fi
-
-SYNC_COUNT=0
-SYNC_LIST=""
-if [ -n "$SYNC_DIR" ]; then
-  SYNC_COUNT="$(count_patches "$SYNC_DIR")"
-  if [ "$SYNC_COUNT" -gt 0 ]; then
-    SYNC_LIST="$(list_patches "$SYNC_DIR")"
-  fi
-fi
-
-OPTIONAL_DIR="$repo_root/patches/optional"
-OPTIONAL_LIST="$(list_patches "$OPTIONAL_DIR")"
-
-BRANCH_LIST=""
-if [ "$BRANCH_EQUIV" = "yes" ]; then
-  BRANCH_LIST="$(list_patches "$repo_root/patches/base")"
-fi
-
-# Parked patches (*.off.txt) are shipped but deliberately not applied.
-DISABLED_LIST=""
-while IFS= read -r f; do
-  [ -e "$f" ] || continue
-  DISABLED_LIST="${DISABLED_LIST}- \`patches/base/$(basename "$f")\`"$'\n'
-done < <(ls -1 "$repo_root/patches/base/"*.off.txt 2>/dev/null | sort)
-
-# ---------------------------------------------------------------------------
-# Editable highlights
-# ---------------------------------------------------------------------------
+[[ "$PATCH_SET" =~ ^[a-zA-Z0-9_-]+(\ +[a-zA-Z0-9_-]+)*$ ]] || exit 1
 CHANGES="$RELEASE_CHANGES"
-if [ -z "$CHANGES" ] && [ -f "$CHANGES_FILE" ]; then
+if [[ -z "${CHANGES//[[:space:]]/}" && -f "$CHANGES_FILE" ]]; then
   CHANGES="$(cat "$CHANGES_FILE")"
 fi
-if [ -z "${CHANGES//[[:space:]]/}" ]; then
-  CHANGES="_No curated highlights for this build - see **Patches applied** and **Changelog** below._"
-fi
-# drop trailing whitespace so section spacing stays stable regardless of source
-CHANGES="${CHANGES%"${CHANGES##*[![:space:]]}"}"
 
-# ---------------------------------------------------------------------------
-# Provenance
-# ---------------------------------------------------------------------------
 REPO_SHA="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 REPO_URL=""
 if git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
   REPO_URL="$(remote_to_web "$(git -C "$repo_root" remote get-url origin 2>/dev/null || true)")"
 fi
 
-MESA_BASE_DISPLAY="${MESA_VERSION:-$MESA_BASE}"
+MESA_BASE_DISPLAY="${MESA_VERSION:-unknown}"
 [ -n "$MESA_COMMIT" ] && MESA_BASE_DISPLAY="${MESA_BASE_DISPLAY} \`${MESA_COMMIT}\`"
 
 # ---------------------------------------------------------------------------
@@ -258,7 +173,7 @@ MESA_BASE_DISPLAY="${MESA_VERSION:-$MESA_BASE}"
 # ---------------------------------------------------------------------------
 PREV_TAG="$RELEASE_PREV_TAG"
 if [ -z "$PREV_TAG" ] && git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
-  PREV_TAG="$(git -C "$repo_root" describe --tags --abbrev=0 \
+  PREV_TAG="$(git -C "$repo_root" describe --tags --match "tu_v*" --abbrev=0 \
       --exclude "tu_v${BUILD_VERSION}" --exclude "tu_v${BUILD_VERSION}-*" 2>/dev/null || true)"
 fi
 
@@ -268,10 +183,10 @@ CHANGELOG_HEADING="Repository changelog"
 if git -C "$repo_root" rev-parse --git-dir >/dev/null 2>&1; then
   log_args=(--no-merges --pretty='%h%x09%s')
   if [ -n "$PREV_TAG" ] && git -C "$repo_root" rev-parse -q --verify "${PREV_TAG}^{commit}" >/dev/null 2>&1; then
-    CHANGELOG_HEADING="Commits to \`main\` since \`${PREV_TAG}\`"
+    CHANGELOG_HEADING="Commits since \`${PREV_TAG}\`"
     log_args+=("${PREV_TAG}..HEAD")
   else
-    CHANGELOG_HEADING="Recent commits to \`main\` (no previous tag found)"
+    CHANGELOG_HEADING="Recent commits (no previous tag found)"
     log_args+=(-n 15 HEAD)
   fi
   while IFS=$'\t' read -r sha subject; do
@@ -287,7 +202,7 @@ fi
 if [ -n "$COMMITS" ]; then
   CHANGELOG_HEADING="${CHANGELOG_HEADING} (${COMMIT_COUNT})"
 else
-  COMMITS="_Changelog unavailable - not a git checkout, or a shallow clone. Use \`fetch-depth: 0\` in CI._"
+  COMMITS="_No commits to display._"
 fi
 
 # ---------------------------------------------------------------------------
@@ -295,10 +210,10 @@ fi
 # ---------------------------------------------------------------------------
 ARTIFACT_ROWS=""
 for a in $ARTIFACTS; do
-  [ -f "$a" ] || continue
-  size="$(du -h "$a" 2>/dev/null | cut -f1)"
+  [[ -f "$a" ]] || { echo "Missing artifact: $a" >&2; exit 1; }
+  size="$(stat -c %s "$a")"
   [ -n "$size" ] || size="?"
-  sum="$(sha256sum "$a" 2>/dev/null | awk '{print $1}')"
+  sum="$(sha256sum "$a" | awk '{print $1}')"
   [ -n "$sum" ] || sum="unavailable"
   ARTIFACT_ROWS="${ARTIFACT_ROWS}| \`$(basename "$a")\` | ${size} | \`${sum}\` |"$'\n'
 done
@@ -310,128 +225,34 @@ fi
 # Emit the release body
 # ---------------------------------------------------------------------------
 {
-  cat <<'MARKDOWN'
-> [!WARNING]
-> **Experimental build.** Expect bugs, glitches, regressions and the occasional
-> broken build. This project is **not affiliated with** Mesa, Qualcomm, Google,
-> or any application used to test it. Please **do not** report issues caused by
-> these builds to the Mesa project or to whitebelyash.
-
-MARKDOWN
-
-  printf '# Turnip A81X - V%s\n\n' "$BUILD_VERSION"
-  printf 'AdrenoTools driver package (`libvulkan_freedreno.so` + `meta.json`) that brings up **Adreno 810 / 812** and the wider **Adreno 8XX** family on Vulkan through the Mesa **Turnip** (Freedreno) driver.\n\n'
-
-  printf '| | |\n|---|---|\n'
-  printf '| **Variant** | %s |\n' "$VARIANT_LABEL"
-  printf '| **Builder** | `%s` |\n' "$BUILDER"
-  printf '| **Source** | %s |\n' "$SOURCE"
-  printf '| **Mesa base** | %s |\n' "$MESA_BASE_DISPLAY"
-  printf '| **Vulkan** | %s |\n' "$VULKAN"
-  printf '| **Build date** | %s |\n' "$BUILD_DATE"
-  printf '| **Release tag** | `tu_v%s` |\n' "$BUILD_VERSION"
-  printf '| **Min Android API** | 28 |\n'
-  printf '| **Artifacts** | %s |\n' "$ZIP_NAMES"
-  printf '| **Patch set revision** | `%s` |\n' "$REPO_SHA"
-  printf '\n'
-
-  printf '**Contents:** [Downloads](#downloads) - [Highlights](#highlights) - [Patches applied](#patches-applied) - [Changelog](#changelog) - [Build variants](#build-variants) - [Supported GPUs](#supported-gpus) - [Installation](#installation) - [Usage and debug options](#usage-and-debug-options) - [Known issues](#known-issues) - [Reporting issues](#reporting-issues)\n\n'
-
-  printf '## Downloads\n\n'
-  printf '| File | Size | SHA-256 |\n|---|---|---|\n'
-  printf '%s' "$ARTIFACT_ROWS"
-  printf '\n'
-
-  printf '## Highlights\n\n'
-  printf '%s\n\n' "$CHANGES"
-
+  printf '# Turnip A81X V%s\n\n' "$BUILD_VERSION"
+  printf 'Experimental Vulkan driver for Android arm64 (API 28+). Import the ZIP directly in your app’s driver manager. Report build issues here or to `voided.exe_` on Discord.\n\n'
+  printf '| Source | Mesa | Vulkan headers | Build date (UTC) | Builder revision |\n'
+  printf '|---|---|---|---|---|\n'
+  printf '| %s | %s | %s | %s | `%s` |\n\n' "$SOURCE" "$MESA_BASE_DISPLAY" "${VULKAN:-unknown}" "$BUILD_DATE" "$REPO_SHA"
+  printf 'Release tag `tu_v%s`\n\n' "$BUILD_VERSION"
+  printf '## Downloads\n\n| File | Bytes | SHA-256 |\n|---|---:|---|\n%s\n' "$ARTIFACT_ROWS"
+  if [[ -n "${CHANGES//[[:space:]]/}" ]]; then
+    printf '## Highlights\n\n%s\n\n' "$CHANGES"
+  fi
+  if [[ -n "$REPO_URL" ]]; then
+    printf '[Installation, GPU support and troubleshooting](%s/blob/%s/README.md)\n\n' "$REPO_URL" "$REPO_SHA"
+  fi
   printf '## Patches applied\n\n'
-  printf '%s\n\n' "$PRIMARY_NOTE"
-  printf '### %s\n\n' "$PRIMARY_TITLE"
-  printf '%s\n\n' "$PRIMARY_LIST"
-
-  if [ "$BRANCH_EQUIV" = "yes" ] && [ -n "$BRANCH_LIST" ]; then
-    printf '### Baked into the new-a810 branch\n\n'
-    printf 'The `-N` build does not run `patches/base`. The equivalent A8XX change set - the one the `-U` build applies on top of upstream Mesa from `patches/base` - is listed below. Contents can differ slightly between the branch and these patch files.\n\n'
-    printf '%s\n\n' "$BRANCH_LIST"
+  if [[ "$VARIANT" == new ]]; then
+    printf 'The fork includes its own device configurations. Only the extra patches are listed here.\n\n'
   fi
-
-  if [ -n "$SYNC_DIR" ] && [ "$SYNC_COUNT" -gt 0 ]; then
-    printf '### Sync patches - `%s`\n\n' "$SYNC_DIR_NAME"
-    printf '%s\n\n' "$SYNC_NOTE"
-    printf '%s\n\n' "$SYNC_LIST"
+  for dir in $PATCH_SET; do
+    printf '<details>\n<summary>patches/%s</summary>\n\n' "$dir"
+    list_patches "$dir"
+    printf '\n</details>\n\n'
+  done
+  if [[ " $PATCH_SET " != *" optional "* ]]; then
+    printf '<details>\n<summary>Optional patches (not applied)</summary>\n\n'
+    list_patches optional
+    printf '\n</details>\n\n'
   fi
-
-  printf '### Optional / experimental patches - `patches/optional`\n\n'
-  printf 'These ship in the repository but are **not applied** by the release builders. Copy one into `patches/base` (or the appropriate patch set) after on-device testing.\n\n'
-  printf '%s\n\n' "$OPTIONAL_LIST"
-
-  if [ -n "$DISABLED_LIST" ]; then
-    printf '### Disabled / parked patches\n\n'
-    printf 'These files ship in the repository but are deliberately **not** applied (`.off.txt` suffix):\n\n'
-    printf '%s' "$DISABLED_LIST"
-    printf '\n'
-  fi
-
-  printf '## Changelog\n\n'
-  printf '### %s\n\n' "$CHANGELOG_HEADING"
-  printf '%s\n' "$COMMITS"
-
-  cat <<'MARKDOWN'
-## Build variants
-
-The build variant is carried in the release version as a **suffix**, e.g. `tu_v3N` / `tu_v3U`.
-
-| Suffix | Builder | Source | Mesa base | Use it? |
-|:------:|---------|--------|-----------|:-------:|
-| **`-N`** | `turnip_builder_new.sh` | pinned `new-a810` fork commit | Mesa 26.3.0 | yes - stable 26.3 variant |
-| **`-U`** | `upstream_patches.sh` | upstream Mesa + `patches/base` | Mesa 27.0.0 (pinned SHA) | yes - primary build / closest to Mesa |
-
-Both builders pin their source commit and produce a single default artifact. The old `-sync` artifacts and `patches/sync2` stack are gone; MR 44838 merged those KGSL fixes upstream.
-
-## Supported GPUs
-
-- **Adreno 8XX:** 840, 830, 829, 825, 812 (untested - expected to behave like an overclocked 810), 810. A812/A825 are upstream on `-U`; the pinned `-N` fork carries its own entries.
-- **Adreno 7XX:** whatever upstream Turnip supports (710/720/722 sysmem patches where applicable).
-- **Adreno 6XX:** whatever upstream Turnip supports.
-
-Adreno 830/840 have the most stable configs. Adreno 810/812 may have better configs here than upstream, but may also have more bugs.
-
-## Installation
-
-1. Download the `.zip` from the assets **below** - do **not** extract it.
-2. Open your app's driver manager (Eden, Skyline, Winlator, Yuzu forks, ...) and import the `.zip` as a custom Turnip / AdrenoTools driver.
-3. Select the imported driver and launch. Some apps want the extracted `libvulkan_freedreno.so` + `meta.json` instead - follow that app's own instructions.
-
-## Usage and debug options
-
-| Option | Effect |
-|---|---|
-| `TU_DEBUG=deck_emu` | Spoof an AMD / Steam Deck GPU (RADV VANGOGH) for titles that refuse Qualcomm GPUs. |
-| `TU_DEBUG=sysmem` | Force system-memory rendering; works around GMEM glitches (e.g. the A830 write page faults). |
-| `TU_DEBUG=nocb` | Disable concurrent binning. Already the default in these builds. |
-| `DXVK_HUD` | Disable it if you see weird black artifacts. |
-
-## Known issues
-
-- Experimental overall; expect rendering glitches and crashes in some titles.
-- Adreno 810/812 configs are best-effort and may regress between Mesa versions.
-- Swizzling glitches in Eden and other emulators: try increasing the render scale.
-
-## Reporting issues
-
-- Discord: **voided.exe_**
-- Open an issue on this repository.
-- **Do not** report bugs from these builds to Mesa, whitebelyash, or any other upstream maintainer.
-
-## Credits
-
-Built on the work of the Mesa / Freedreno contributors, whitebelyash, WinterMist010, ilhan-athn7, bylaws (libadrenotools), The412Banner, Max's Tech Review, Hugo223, Vauzi-17 and Karmjit Mahil (Igalia). See the README for the full attribution table.
-
-MARKDOWN
-
-  printf -- '---\n'
-  printf '_Generated by `.github/scripts/generate-release-notes.sh` for the %s build at `%s`. Release notes are editable after publishing._\n' "$VARIANT_LABEL" "$REPO_SHA"
+  printf '## Changelog\n\n%s\n\n%s\n' "$CHANGELOG_HEADING" "$COMMITS"
 } > "$OUT"
 
 printf 'Release notes written to %s\n' "$OUT"

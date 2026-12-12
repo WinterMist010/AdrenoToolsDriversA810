@@ -62,7 +62,8 @@ H_NEW = (
     "    * for each draw-state group by tu_CmdBindPipeline, to skip groups\n"
     "    * that would re-write identical values.\n"
     "    */\n"
-    "   struct tu_draw_state pipeline_draw_state_shadow[TU_DRAW_STATE_COUNT];\n"
+    "   struct tu_draw_state pipeline_draw_state_shadow[TU_DRAW_STATE_DYNAMIC];\n"
+    "   bool pipeline_shadow_valid;\n"
 )
 
 # tu_disable_draw_states() kills all groups on the GPU.
@@ -88,8 +89,7 @@ DISABLE_NEW = (
     "   /* TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL: all groups were disabled\n"
     "    * on the GPU, the shadow no longer matches.\n"
     "    */\n"
-    "   memset(cmd->state.pipeline_draw_state_shadow, 0,\n"
-    "          sizeof(cmd->state.pipeline_draw_state_shadow));\n"
+    "   cmd->state.pipeline_shadow_valid = false;\n"
     "\n"
     "   cmd->state.dirty |= TU_CMD_DIRTY_DRAW_STATE;\n"
     "}"
@@ -107,8 +107,7 @@ BINEND_NEW = (
     "    * the CONST group (and the FDM RAST group), the last-bind shadow no\n"
     "    * longer matches the GPU.\n"
     "    */\n"
-    "   memset(cmd->state.pipeline_draw_state_shadow, 0,\n"
-    "          sizeof(cmd->state.pipeline_draw_state_shadow));\n"
+    "   cmd->state.pipeline_shadow_valid = false;\n"
 )
 
 # The full re-emit path re-emits every group from cmd->state, including
@@ -126,8 +125,7 @@ DIRTY_NEW = (
     "       * PRIM_MODE_GMEM) from cmd->state; the last-bind shadow no\n"
     "       * longer matches what is on the GPU.\n"
     "       */\n"
-    "      memset(cmd->state.pipeline_draw_state_shadow, 0,\n"
-    "             sizeof(cmd->state.pipeline_draw_state_shadow));\n"
+    "      cmd->state.pipeline_shadow_valid = false;\n"
 )
 
 BIND_OLD = (
@@ -160,15 +158,13 @@ BIND_NEW = (
     "       * would re-write identical values; the shadow is invalidated\n"
     "       * everywhere the groups can change behind our back.\n"
     "       */\n"
-    "      static int skip_identical = -1;\n"
-    "      if (skip_identical < 0)\n"
-    "         skip_identical = debug_get_bool_option(\n"
+    "      static const bool skip_identical = debug_get_bool_option(\n"
     "            \"TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL\", true);\n"
     "\n"
     "      struct { uint32_t id; struct tu_draw_state state; }\n"
     "         emit[10 + TU_DYNAMIC_STATE_COUNT];\n"
     "      unsigned emit_count = 0;\n"
-    "      bool emit_all = !skip_identical;\n"
+    "      bool emit_all = !skip_identical || !cmd->state.pipeline_shadow_valid;\n"
     "\n"
     "      auto add_emit = [&](uint32_t id, struct tu_draw_state state) {\n"
     "         if (emit_all ||\n"
@@ -189,8 +185,15 @@ BIND_NEW = (
     "      add_emit(TU_DRAW_STATE_VPC, pipeline->program.vpc_state);\n"
     "      add_emit(TU_DRAW_STATE_PRIM_MODE_GMEM, pipeline->prim_order.state_gmem);\n"
     "\n"
-    "      u_foreach_bit(i, set_state_mask)\n"
-    "         add_emit(TU_DRAW_STATE_DYNAMIC + i, pipeline->dynamic_state[i]);\n"
+    "      cmd->state.pipeline_shadow_valid = true;\n"
+    "\n"
+    "      /* Dynamic commands can replace a baked state between binds. */\n"
+    "      u_foreach_bit(i, set_state_mask) {\n"
+    "         const auto &active = cmd->state.dynamic_state[i];\n"
+    "         const auto &baked = pipeline->dynamic_state[i];\n"
+    "         if (emit_all || active.iova != baked.iova || active.size != baked.size)\n"
+    "            emit[emit_count++] = { TU_DRAW_STATE_DYNAMIC + i, baked };\n"
+    "      }\n"
     "\n"
     "      if (emit_count > 0) {\n"
     "         tu_cs_emit_pkt7(cs, CP_SET_DRAW_STATE, 3 * emit_count);\n"
@@ -207,8 +210,7 @@ EXEC_NEW = (
     "   /* TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL: secondaries overwrote the\n"
     "    * draw state groups on the GPU.\n"
     "    */\n"
-    "   memset(cmd->state.pipeline_draw_state_shadow, 0,\n"
-    "          sizeof(cmd->state.pipeline_draw_state_shadow));\n"
+    "   cmd->state.pipeline_shadow_valid = false;\n"
     "\n"
     "   cmd->state.dirty = ~0u; /* TODO: set dirty only what needs to be */\n"
 )

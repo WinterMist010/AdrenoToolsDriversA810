@@ -27,6 +27,7 @@ INC_OLD = '#include "util/u_math.h"\n'
 INC_NEW = (
     '#include "util/u_math.h"\n'
     '#include "util/u_debug.h"\n'
+    'DEBUG_GET_ONCE_BOOL_OPTION(ir3_lower_live, "TU_IR3_SCHED_LOWER_LIVE", true)\n'
 )
 
 OLD_DECL = (
@@ -36,6 +37,7 @@ OLD_DECL = (
 )
 NEW_DECL = (
     "   unsigned chosen_distance = 0;\n"
+    "   const bool prefer_lower_live = debug_get_option_ir3_lower_live();\n"
     "   int chosen_live = 0;\n"
     "\n"
     "   /* Pick the max delay of the remaining ready set. */\n"
@@ -53,12 +55,7 @@ OLD_PICK = (
 )
 NEW_PICK = (
     "      unsigned distance = nearest_use(n->instr);\n"
-    "      int live = live_effect(n->instr);\n"
-    "\n"
-    "      static int prefer_lower_live = -1;\n"
-    "      if (prefer_lower_live < 0)\n"
-    "         prefer_lower_live = debug_get_bool_option(\"TU_IR3_SCHED_LOWER_LIVE\", true);\n"
-    "\n"
+    "      int live = prefer_lower_live ? live_effect(n->instr) : 0;\n"
     "      bool better = !chosen || rank > chosen_rank;\n"
     "      if (!better && rank == chosen_rank) {\n"
     "         if (prefer_lower_live) {\n"

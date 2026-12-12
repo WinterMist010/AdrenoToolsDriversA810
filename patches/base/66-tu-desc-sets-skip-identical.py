@@ -78,9 +78,7 @@ EMIT_NEW = (
     "    * Graphics only; compute is emitted inline at dispatch time.\n"
     "    */\n"
     "   if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {\n"
-    "      static int skip_identical = -1;\n"
-    "      if (skip_identical < 0)\n"
-    "         skip_identical = debug_get_bool_option(\n"
+    "      static const bool skip_identical = debug_get_bool_option(\n"
     "            \"TU_DESC_SETS_SKIP_IDENTICAL\", true);\n"
     "\n"
     "      struct tu_cmd_state *st = &cmd->state;\n"
@@ -154,6 +152,17 @@ EXEC_NEW = (
     "   cmd->state.dirty = ~0u; /* TODO: set dirty only what needs to be */\n"
 )
 
+# The packet count and DESC_SETS_LOAD use a snapshot taken before emission.
+DRAW_OLD = """   if (dirty & TU_CMD_DIRTY_DESC_SETS)
+      tu6_emit_descriptor_sets<CHIP>(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+"""
+DRAW_NEW = """   if (dirty & TU_CMD_DIRTY_DESC_SETS) {
+      tu6_emit_descriptor_sets<CHIP>(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS);
+      if (!(cmd->state.dirty & TU_CMD_DIRTY_DESC_SETS))
+         dirty &= ~TU_CMD_DIRTY_DESC_SETS;
+   }
+"""
+
 INC_OLD = '#include "tu_trace_bin_layout.h"\n'
 INC_NEW = (
     '#include "tu_trace_bin_layout.h"\n'
@@ -175,12 +184,15 @@ def main():
         return warn(f"cannot read source files: {e}")
 
     if MARKER in cc or MARKER in h:
+        if MARKER not in h or DRAW_NEW not in cc or EMIT_NEW not in cc:
+            return warn("partial descriptor patch")
         print(f"{NAME}: already applied")
         return 0
 
     for path, text, old, what in (
         (CMD_H, h, H_OLD, "dynamic_state member"),
         (CMD_CC, cc, EMIT_OLD, "tu6_emit_descriptor_sets head"),
+        (CMD_CC, cc, DRAW_OLD, "graphics descriptor emission"),
         (CMD_CC, cc, RECORD_OLD, "desc_sets draw state assert"),
         (CMD_CC, cc, DIRTY_OLD, "tu_dirty_desc_sets"),
         (CMD_CC, cc, EXEC_OLD, "tu_CmdExecuteCommands dirty line"),
@@ -196,6 +208,7 @@ def main():
 
     h = h.replace(H_OLD, H_NEW, 1)
     cc = cc.replace(EMIT_OLD, EMIT_NEW, 1)
+    cc = cc.replace(DRAW_OLD, DRAW_NEW, 1)
     cc = cc.replace(RECORD_OLD, RECORD_NEW, 1)
     cc = cc.replace(DIRTY_OLD, DIRTY_NEW, 1)
     cc = cc.replace(EXEC_OLD, EXEC_NEW, 1)

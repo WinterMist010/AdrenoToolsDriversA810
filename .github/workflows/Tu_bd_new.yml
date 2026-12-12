@@ -29,7 +29,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: turnip-new-${{ inputs.version }}
+  group: turnip-release-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -45,26 +45,17 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Reject an existing release tag
-      if: inputs.release
+    - name: Validate version and check release tag
+      env:
+        PUBLISH: ${{ inputs.release }}
       run: |
-        if git rev-parse -q --verify "refs/tags/tu_v${{ inputs.version }}" >/dev/null; then
-          echo "::error::tag tu_v${{ inputs.version }} already exists; pick a new version"
+        git check-ref-format "refs/tags/tu_v$BUILD_VERSION"
+        if [[ "$PUBLISH" == true ]] && git show-ref --verify --quiet "refs/tags/tu_v$BUILD_VERSION"; then
+          echo "::error::tag tu_v$BUILD_VERSION already exists"
           exit 1
         fi
 
-    - name: Prepare environment
-      run: |
-        sudo sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources
-        sudo apt update
-        sudo apt install build-essential flex bison glslang-tools
-        sudo apt install meson
-
-    - name: Ensure meson >= 1.7.0
-      run: |
-        pip install --user --break-system-packages --upgrade "meson>=1.7.0" 2>/dev/null \
-        || pip3 install --user --break-system-packages --upgrade "meson>=1.7.0"
-        echo "$HOME/.local/bin" >> $GITHUB_PATH
+    - uses: ./.github/actions/prepare-turnip
 
     - name: Execute build script
       run: bash ./turnip_builder_new.sh

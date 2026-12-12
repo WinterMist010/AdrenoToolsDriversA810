@@ -25,8 +25,7 @@ tiny-GMEM parts change behaviour:
 
   * gmem_tile_overhead_bytes (default 0 = upstream): fixed per-tile
     CP/VSC cost in bytes, scaled by the pass' actual tile count and
-    layer/view count. a8xx_810 activates the 8192 value sketched
-    (commented out) by 0000-a8xx-device-config.patch.
+    layer/view count. A810/812 use 8192 bytes.
   * gmem_margin_percent (100, or 0 = unset, means upstream): blunt
     uniform margin on the GMEM estimate, for quick on-device sweeps.
     a8xx_810 sets the neutral 100; the sketched 135 can be tried with
@@ -35,13 +34,6 @@ tiny-GMEM parts change behaviour:
 Env TU_AT_GMEM_TILE_OVERHEAD (bytes) overrides the tile-overhead prop
 (read once, cached); 0 disables. Every other GPU keeps bit-identical
 upstream behaviour with the default props.
-
-The A810 defaults go into the a8xx_810 GPUProps block from
-0000-a8xx-device-config.patch. While 0000's A810-entry rework hunk is drifted (the
-a8xx_810 template is defined but not referenced by any add_gpus()), the
-props are additionally set in the live inline GPUProps of the A810/812
-entry, so the default is effective in both the current and the repaired
-tree.
 
 Runs from the Mesa source root. Idempotent; warns and skips on anchor drift.
 """
@@ -127,16 +119,13 @@ CALL_NEW = (
     "       * defaults keep every other GPU bit-identical; the env var\n"
     "       * allows on-device measurement without a rebuild.\n"
     "       */\n"
-    "      static int64_t tile_overhead = -1;\n"
-    "      if (tile_overhead < 0) {\n"
-    "         tile_overhead = debug_get_num_option(\n"
-    "            \"TU_AT_GMEM_TILE_OVERHEAD\",\n"
-    "            device->physical_device->info->props.gmem_tile_overhead_bytes);\n"
-    "      }\n"
+    "      static const int64_t override_bytes =\n"
+    "         debug_get_num_option(\"TU_AT_GMEM_TILE_OVERHEAD\", -1);\n"
+    "      const auto &props = device->physical_device->info->props;\n"
     "      return history.bandwidth.get_optimal_mode(\n"
     "         history, cmd_state, pass, framebuffer, rp_state,\n"
-    "         (uint64_t) tile_overhead,\n"
-    "         device->physical_device->info->props.gmem_margin_percent);\n"
+    "         override_bytes < 0 ? props.gmem_tile_overhead_bytes : override_bytes,\n"
+    "         props.gmem_margin_percent);\n"
     "   }\n"
 )
 
@@ -147,65 +136,9 @@ INCLUDE_NEW = (
     '#include "util/u_debug.h"\n'
 )
 
-A810_ANCHOR_PREFIX = "enable_tp_ubwc_flag_hint"
-# 0000-a8xx-device-config.patch ships these autotune hints commented out; activate them.
-A810_HINT_TILE = "    #autotune_gmem_tile_overhead_bytes = 8192,\n"
-A810_HINT_MARGIN = "    #autotune_gmem_margin_percent = 135,\n"
-A810_TILE_LINES = (
-    "    # Autotune: per-tile CP/VSC overhead charged to GMEM mode (bytes),\n"
-    "    # activates the sketch from 0000-a8xx-device-config.patch. Tune with\n"
-    "    # TU_AT_GMEM_TILE_OVERHEAD on-device before changing.\n"
-    "    gmem_tile_overhead_bytes = 8192,"
-)
-A810_MARGIN_LINES = (
-    "    # Autotune: uniform GMEM margin in percent (100 = none). Kept\n"
-    "    # neutral; try the sketched 135 with\n"
-    "    # FD_DEV_FEATURES=gmem_margin_percent=135.\n"
-    "    gmem_margin_percent = 100,"
-)
-# While the a8xx_810 template is not referenced by any add_gpus() (the
-# 0000 hunk that reworks the A810 entry has drifted), also set the props
-# in the live inline GPUProps of the A810/812 entry so the default is
-# effective. Once 0000 applies cleanly again the a8xx_810 block is used
-# and the inline entry (with this addition) is dropped by it.
-A810_LIVE_ANCHOR = (
-    "            # This is possibly also needed for a830 (and all of a8xx),\n"
-    "            # move to a8xx_base if confirmed needed for a830.\n"
-    "            has_fs_tex_prefetch = False,\n"
-)
-A810_LIVE_LINES = (
-    "            # 63-autotune-gmem-tile-overhead.py: also set here while\n"
-    "            # the a8xx_810 template is unreferenced (0000 hunk drift).\n"
-    "            gmem_tile_overhead_bytes = 8192,\n"
-    "            gmem_margin_percent = 100,"
-)
-
-
 def warn(msg):
     print(f"{NAME}: WARNING {msg}; skipped")
     return 0
-
-
-def prop_is_set(block, name):
-    """True when the GPUProps block sets name on a non-comment line."""
-    needle = name + " ="
-    for ln in block.split("\n"):
-        if not ln.lstrip().startswith("#") and needle in ln:
-            return True
-    return False
-
-
-def insert_after_anchor(block, lines):
-    """Insert lines after the enable_tp_ubwc_flag_hint prop; None on failure."""
-    out = None
-    for i, ln in enumerate(block.split("\n")):
-        if ln.lstrip().startswith(A810_ANCHOR_PREFIX):
-            if out is not None:
-                return None
-            ls = block.split("\n")
-            ls[i + 1:i + 1] = lines.split("\n")
-            out = "\n".join(ls)
-    return out
 
 
 def main():
@@ -247,59 +180,14 @@ def main():
         return warn(f"bandwidth call site matched {autotune.count(CALL_OLD)}x (want 1)")
     autotune = autotune.replace(CALL_OLD, CALL_NEW, 1)
 
-    # 6. A810/812 defaults inside the a8xx_810 GPUProps block: activate the
-    #    autotune hints that 0000-a8xx-device-config.patch ships commented out. Setting
-    #    them (even to neutral values) also makes them FD_DEV_FEATURES
-    #    tunable, because the generator only emits overrides for props
-    #    used by at least one GPUProps().
-    start = devices.find("a8xx_810 = GPUProps(")
-    if start < 0:
-        return warn("a8xx_810 GPUProps block not found in freedreno_devices.py")
-    end = devices.find("\n)\n", start)
-    if end < 0:
-        return warn("a8xx_810 GPUProps block has no terminator")
-    end += 3
-    block = devices[start:end]
-    changed = False
-    if not prop_is_set(block, "gmem_tile_overhead_bytes"):
-        if block.count(A810_HINT_TILE) == 1:
-            block = block.replace(A810_HINT_TILE, A810_TILE_LINES + "\n", 1)
-            changed = True
-        else:
-            new_block = insert_after_anchor(block, A810_TILE_LINES)
-            if new_block is None:
-                return warn("cannot place gmem_tile_overhead_bytes in a8xx_810")
-            block = new_block
-            changed = True
-    if not prop_is_set(block, "gmem_margin_percent"):
-        if block.count(A810_HINT_MARGIN) == 1:
-            block = block.replace(A810_HINT_MARGIN, A810_MARGIN_LINES + "\n", 1)
-            changed = True
-        else:
-            print(f"{NAME}: margin hint not found; gmem_margin_percent left unset (defaults to 0 = neutral)")
-    if changed:
-        devices = devices[:start] + block + devices[end:]
-
-    # 7. Fallback: while no add_gpus() references the a8xx_810 template
-    #    (0000's A810-entry rework hunk has drifted), the block above is
-    #    dead code. Set the props in the live inline GPUProps of the
-    #    A810/812 entry so the default is effective right now; when 0000
-    #    applies cleanly again that entry is replaced wholesale and the
-    #    a8xx_810 block takes over.
-    template_used = "a8xx_810]" in devices or "a8xx_810," in devices
-    live_marker = "63-autotune-gmem-tile-overhead.py: also set here"
-    if not template_used and live_marker not in devices:
-        if devices.count(A810_LIVE_ANCHOR) == 1:
-            devices = devices.replace(
-                A810_LIVE_ANCHOR,
-                A810_LIVE_ANCHOR + A810_LIVE_LINES + "\n", 1)
-            print(f"{NAME}: a8xx_810 template unreferenced (0000 drift); "
-                  "props also set in the live A810/812 inline GPUProps")
-        else:
-            print(f"{NAME}: WARNING a8xx_810 template unreferenced and the live "
-                  "A810 inline anchor was not found; only the env knobs "
-                  "(TU_AT_GMEM_TILE_OVERHEAD / FD_DEV_FEATURES) can set the "
-                  "autotune props")
+    # Both properties must appear in GPUProps to generate FD_DEV_FEATURES overrides.
+    anchor = "a8xx_810 = GPUProps(\n"
+    if devices.count(anchor) != 1 or "a8xx_810]" not in devices:
+        return warn("expected one active a8xx_810 template")
+    devices = devices.replace(anchor, anchor +
+                              "    gmem_tile_overhead_bytes = 8192,\n"
+                              "    gmem_margin_percent = 100,\n")
+    compile(devices, DEVICES, "exec")
 
     try:
         open(DEV_INFO, "w", encoding="utf-8", newline="\n").write(dev_info)
