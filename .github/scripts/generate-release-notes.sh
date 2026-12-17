@@ -25,7 +25,7 @@
 #   CHECK_CATALOGUE   Set to 1 to reject patches without descriptions.
 #   MESA_VERSION      Optional Mesa version string, e.g. 26.3.0.
 #   MESA_COMMIT       Optional Mesa source commit (short sha).
-#   VULKAN            Optional Vulkan version, e.g. 1.4.368. The builders
+#   VULKAN            Optional Vulkan version, e.g. 1.4.370. The builders
 #                     export this from include/vulkan/vulkan_core.h.
 #   BUILD_DATE        Optional build date (defaults to today, UTC).
 #
@@ -50,15 +50,24 @@ CHANGES_FILE="$repo_root/.github/release-notes/changes.md"
 # ---------------------------------------------------------------------------
 # Patch catalogue: file name -> what the patch does (with credit).
 #
-# Keep this in sync with patches/base, patches/fork and patches/optional. Every file a builder can
+# Keep this in sync with all patch directories. Every file a builder can
 # apply should have an entry, otherwise the "Patches applied" section lists it
 # with no explanation. Values may span multiple lines.
 # ---------------------------------------------------------------------------
 declare -A DESC=(
+  ["0000-a8xx-device-config.patch"]="Inherit Mesa topology, GMEM layouts and KGSL wildcard IDs. Add A81x scratch padding and a UBWC hint, and disable concurrent binning by default on A8xx."
+  ["0000-a8xx-tu-workarounds.patch"]="Keep the optional deck_emu identity and render-mode controls. Respect pipeline sample shading and fragment density maps."
+  ["0006-tu-sample-shading-gate.patch"]="Experimental sample shading shortcut from Hugo223. Can ignore a requested minimum sample rate."
+  ["0013-tu-Fix-bind-buffer-NULL-deref-and-perf-query-leak.patch"]="Guard buffer address reporting and release derived performance counters (whitebelyash/mesa-unified#12)."
+  ["0016-freedreno-Reject-A8XX-cache-layouts-that-do-not-fit-GMEM.patch"]="Validate both sysmem and GMEM reservations against the top-level A8XX GMEM capacity."
+  ["0018-tu-keep-pvtmem-on-allocation-failure.patch"]="Preserve the previous private-memory buffer and its sizes if growth fails."
+  ["0019-tu-make-mesh-emulation-opt-in.patch"]="Expose bounded mesh emulation only with TU_MESH_EMULATION=true. Its chunk limits are below Vulkan requirements."
+  ["0068-tu-a81x-private-memory-padding.patch"]="Keep a second scratch stride on A810/812 without changing Mesa’s SP count."
+  ["a81x-shared.patch"]="Experiment with 64 KiB compute shared memory on the A810/812 entry only."
+  ["a81x-waves.patch"]="Experiment with 32 resident waves while retaining the 16-wave workgroup ceiling."
+  ["a810-alt-tiling.py"]="Use the former A810/812 64x32 tile alignment for comparison."
   ["0000-a722-remove-shadowed-entry.patch"]="Remove the duplicate A722 mappings. Keep the fork’s existing first-match FD722 configuration with sysmem rendering."
   # --- patches/base - applied to upstream Mesa by upstream_patches.sh ------
-  ["0000-a8xx-device-config.patch"]="A8XX device table: a8xx_810 group (blob-sized sysmem/GMEM VPC and CCU caches, 576 KiB layout validation), A810/A812 KGSL chip IDs, A829 cache tuning, and A8XX defaults such as disable_concurrent_binning. GMEM size is taken from upstream's A6xxGPUInfo argument, not duplicated in props. (whitebelyash, DVD, WinterMist010)"
-  ["0000-a8xx-tu-workarounds.patch"]="A8XX driver workarounds: DECK_EMU spoof (\`TU_DEBUG=deck_emu\`), disable_gmem plumbing, per-GPU concurrent-binning opt-out (override with \`FD_DEV_FEATURES=disable_concurrent_binning=0\`), FDM/sample-interp gating for A810/A812/A825/A829/A830, A810/A812 descriptor-prefetch disable, and ir3 UBO range coalescing. (whitebelyash, DVD, WinterMist010)"
   ["0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch"]="Emulate \`VK_EXT_mesh_shader\` with compute shaders - runs titles that require mesh shaders on hardware without native support (mesh series)"
   ["0001A-tu-Mark-compute-state-stale-when-a-secondary-execute.patch"]="mesh: mark the primary's compute state stale after a secondary \`vkCmdExecuteCommands\` so the next dispatch re-emits its state (mesh series)"
   ["0001B-tu-mesh-Size-chunk-tables-per-pipeline-and-advertise.patch"]="mesh: size the chunk tables per pipeline and advertise the resulting limits (mesh series)"
@@ -68,15 +77,12 @@ declare -A DESC=(
   ["0003-ir3-Sanitize-cube-map-directions-on-A8XX.patch"]="ir3: sanitize cube-map directions on A8XX - fixes cubemap sampling (Max's Tech Review)"
   ["0004-tu-Invalidate-bindless-descriptors-through-the-A8XX-.patch"]="tu: invalidate bindless descriptors through the A8XX descriptor path (Max's Tech Review)"
   ["0005-tu-kgsl-Fetch-A8XX-command-streams-through-a-virtual.patch"]="tu/kgsl: fetch A8XX command streams through a virtual BO - fixes command-stream access on KGSL (Max's Tech Review)"
-  ["0006-tu-sample-shading-gate.patch"]="tu: only force per-sample interpolation for shaders that actually use sample shading - small perf win (Hugo223)"
   ["0007-u_gralloc-always-use-ubwc-detection.patch"]="u_gralloc: always use the UBWC detection path - correct tiling on A8XX (whitebelyash)"
   ["0008-tu-mesh-Experimental-indexed-draw-for-mesh-shaders-w.patch"]="mesh: experimental indexed draw for mesh shaders with a direct index buffer (mesh series)"
   ["0009-tu-mesh-Wait-for-the-ME-before-indirect-chunk-draws.patch"]="mesh: wait for the ME before indirect chunk draws - fixes GPU hangs (mesh series)"
   ["0011-tu-a8xx-Reset-LRZ-controls-after-the-end-of-pass-flush.patch"]="tu/a8xx: write zero to GRAS_LRZ_CNTL/GRAS_LRZ_CNTL2 after the end-of-pass LRZ_FLUSH, like freedreno does, so a large fast-cleared LRZ buffer no longer hangs the GPU (device-lost) when the next pass binds a different one (Droid-Deck/Drivers)"
-  ["0013-tu-Fix-bind-buffer-NULL-deref-and-perf-query-leak.patch"]="tu: guard the VK_KHR_maintenance5 bind-status path in \`tu_BindBufferMemory2\` (buffer->bo can be NULL) and fix \`tu_query_pool_destroy\` testing the raw/derived predicate twice, which leaked derived perf counters (whitebelyash/mesa-unified#12)"
   ["0014-tu-Check-pipeline-CS-allocation-and-free-on-library-error.patch"]="tu: check \`tu_pipeline_allocate_cs()\` for OOM right away (the error was only inspected inside an unrelated branch) and free the pipeline object on the graphics-library state-copy error path (whitebelyash/mesa-unified#12)"
   ["0015-tu-Avoid-emitting-the-MSAA-registers-twice.patch"]="tu: don't emit the six MSAA registers twice for the same draw when the line-mode MSAA disable state changed (whitebelyash/mesa-unified#12)"
-  ["0016-freedreno-Reject-A8XX-cache-layouts-that-do-not-fit-GMEM.patch"]="freedreno: refuse to build an A8XX cache layout whose per-CCU VPC/CCU reservations do not fit in GMEM - the depth offset underflows and the GPU renders black (this is how the A810 sizes were derived)"
   ["0017-ir3-Broadcast-subgroup-shuffles-with-a-uniform-index.patch"]="ir3: lower a uniform \`subgroupShuffle\` index to a broadcast and serve equal source indices together instead of looping over every relative offset; with half-wave subgroups that loop ran ~32 iterations per shuffle. Opt-in until tested: \`TU_IR3_SHUFFLE_BROADCAST=1\` (Droid-Deck/Drivers)"
   ["51-fd810-vsc0d08.py"]="emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (default 0, setting 1 can break GMEM on A810). Runs after the A8XX config patches (WinterMist010)"
   ["52-a8xx-resolve-cr-cntl.py"]="emit \`REG_A8XX_RB_RESOLVE_CR_CNTL=1\` in the context preamble, matching proprietary A8XX blob captures (initialises the color/clear resolve block) (Vauzi-17)"
@@ -94,17 +100,15 @@ declare -A DESC=(
   ["65-a8xx-sysmem-resolve-wfi-relax.py"]="extends 57's sysmem WFI relaxation to the resolve/unresolve paths; reuses the \`TU_SYSMEM_RELAX_WFI\` knob."
   ["66-tu-desc-sets-skip-identical.py"]="skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
   ["perf-kgsl-pwr-constraint.py"]="pins the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak clocks (Vauzi-17)."
-  ["a825_entry.py"]="add whitebelyash's A825 entry only when the Mesa base does not have one. Current main already ships A825, and the new-a810 fork has its own, so this is a no-op there; it exists for older/pinned bases."
-  ["a8xx_no_double_threadsize.py"]="keep \`a8xx_base.supports_double_threadsize = False\`. A8XX has no THREAD128; turning it on breaks subgroup/reconvergence compute tests on A830. Idempotent guard around the gen8 config patch."
-  ["67-a8xx-fs-wave-pair-occupancy.py"]="Model paired fragment wave dispatch on A8XX and 32 resident waves on A810/812. Test with \`FD_DEV_FEATURES=has_fs_wave_pair_mode=0\` and a fresh shader cache."
-  ["68-a810-num-sp-cores.py"]="Size private memory for two shader processor cores on A810/812 while keeping one CCU and the 576 KiB GMEM layout."
   ["69-tu-vb-skip-identical.py"]="Reuse unchanged vertex-buffer bindings while updating dynamic strides. Set \`TU_VB_SKIP_IDENTICAL=false\` to record every bind."
-  ["a8xx_shared_mem.py"]="Raise compute shared memory from 32 to 64 KiB on A8XX (whitebelyash)."
   ["add_ubwc_swapchain_usage.py"]="request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
+
+  # --- opt-in U experiments, after base ---
+  ["70-tu-multidraw-initiator.patch"]="Reuse the indexed multi-draw initiator word within a batch (\`TU_MULTIDRAW_INITIATOR=true\`, off by default)."
+  ["71-tu-multidraw-fixed-vs.patch"]="Skip repeated vertex parameter checks with a shared vertex offset and no VS driver constants (\`TU_MULTIDRAW_FIXED_VS=true\`, off by default)."
 
   # --- patches/optional - never applied by the release builders ------------
   ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop. Other A8XX trees dropped this after it broke the Linux driver on some A840 devices; keep it off until device-tested. (maxjivi05)"
-  ["a810-alt-tiling.py"]="A/B toggle for the A810 \`tile_align_*\` values (64x32 vs Vauzi-17's blob 32x16). Run it again to flip back. Needs on-device measurement."
 
 )
 
@@ -157,6 +161,14 @@ esac
 CHANGES="$RELEASE_CHANGES"
 if [[ -z "${CHANGES//[[:space:]]/}" && -f "$CHANGES_FILE" ]]; then
   CHANGES="$(cat "$CHANGES_FILE")"
+fi
+
+if [[ "$VARIANT" == upstream && "$PATCH_SET" == pristine ]]; then
+    CHANGES="Unpatched Mesa comparison build."
+elif [[ "$VARIANT" == upstream && "$PATCH_SET" == upstream ]]; then
+    CHANGES="Standalone Mesa fixes and layout validation only."
+elif [[ "$VARIANT" == upstream && -z "${CHANGES//[[:space:]]/}" ]]; then
+    CHANGES="$(cat "$repo_root/.github/release-notes/upstream.md")"
 fi
 
 REPO_SHA="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo unknown)"
@@ -243,6 +255,10 @@ fi
     printf 'The fork includes its own device configurations. Only the extra patches are listed here.\n\n'
   fi
   for dir in $PATCH_SET; do
+    if [[ "$VARIANT" == upstream && "$PATCH_SET" == pristine ]]; then
+      printf 'No local patches.\n\n'
+      continue
+    fi
     printf '<details>\n<summary>patches/%s</summary>\n\n' "$dir"
     list_patches "$dir"
     printf '\n</details>\n\n'

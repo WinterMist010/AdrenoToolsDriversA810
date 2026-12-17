@@ -1,0 +1,4 @@
+- Updated U to Mesa `cad5ef5553b` with Vulkan headers 1.4.370 and upstream fragment wave-pair handling.
+- Restored Mesa’s A810/812 cache layout, 32×16 tile alignment, 32 KiB shared memory and 16-wave limits. Preserved extra private-memory backing separately.
+- Kept full synchronization, sample shading and normal power management by default. Mesh emulation now requires `TU_MESH_EMULATION=true` because its workgroup limits are below Vulkan requirements.
+- Fixed both layout checks and private-memory allocation retries. Physical A810 testing is pending.

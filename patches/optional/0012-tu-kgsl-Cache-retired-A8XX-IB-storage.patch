@@ -45,8 +45,8 @@ index 96e340d1965..04cca31aeb2 100644
 +++ b/src/freedreno/vulkan/tu_knl.h
 @@ -63,6 +63,12 @@ struct tu_bo {
  
-    /* BO is mapped I/O coherent: CPU cache maintenance is not needed. */
-    bool iocoherent;
+    /* Virtual BO the GPU accesses this BO through, or 0 if none. */
+    uint32_t alias_handle;
 +
 +   /* Original allocation request of the underlying kgsl object, keyed on so
 +    * that retired IB storage can be matched and reused.

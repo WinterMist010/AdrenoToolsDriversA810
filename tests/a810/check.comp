@@ -1,0 +1,38 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+layout(local_size_x=64) in;
+layout(constant_id=0) const uint words = 8192;
+layout(constant_id=1) const uint scratch = 1;
+layout(constant_id=2) const uint requested = 0;
+layout(set=0, binding=0, std430) buffer Output { uint results[]; };
+shared uint tile[words];
+
+void main() {
+    uint lane = gl_LocalInvocationID.x;
+    uint base = gl_WorkGroupID.x * 131071u;
+    for (uint i = lane; i < words; i += 64)
+        tile[i] = (base + i) ^ 0x81cafeu;
+    barrier();
+
+    uint errors = 0;
+    for (uint i = (lane + 37) % 64; i < words; i += 64)
+        if (tile[i] != ((base + i) ^ 0x81cafeu)) errors |= 1u;
+    uint peer = gl_SubgroupInvocationID ^ 1u;
+    uint groupTag = base + gl_SubgroupID * 1024u;
+    if (subgroupShuffle(gl_SubgroupInvocationID + groupTag, peer) != peer + groupTag)
+        errors |= 2u;
+    if (requested != 0 && gl_SubgroupSize != requested) errors |= 4u;
+
+    // Dynamic indexing encourages scratch use. Confirm the actual lowering
+    // with compiler diagnostics before attributing a failure to private memory.
+    uint values[scratch];
+    uint seed = tile[lane];
+    for (uint i = 0; i < scratch; ++i)
+        values[i] = seed + i;
+    for (uint i = 0; i < scratch; ++i) {
+        uint j = (seed + 37u*i) % scratch;
+        if (values[j] != seed + j) errors |= 8u;
+    }
+    results[gl_GlobalInvocationID.x] = 0x81000000u | errors;
+}

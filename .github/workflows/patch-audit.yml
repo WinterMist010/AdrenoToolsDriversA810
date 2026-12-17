@@ -34,7 +34,7 @@ jobs:
         VARIANT: ${{ matrix.notes }}
         CHECK_CATALOGUE: 1
       run: |
-        python3 -m py_compile patches/{base,fork,optional}/*.py
+        python3 -m py_compile patches/*/*.py .github/scripts/check-a810.py
         bash .github/scripts/generate-release-notes.sh
 
     - name: Apply patches strictly and check Python idempotency
@@ -42,6 +42,16 @@ jobs:
         PATCH_ONLY: 1
         PY_IDEMPOTENCY_CHECK: 1
       run: bash "./${{ matrix.builder }}"
+
+    - name: Compare indexed multi-draw loops and check experimental notes
+      if: matrix.variant == 'upstream'
+      env:
+        VARIANT: upstream
+        PATCH_SET: base multidraw
+        CHECK_CATALOGUE: 1
+      run: |
+        bash .github/scripts/check-multidraw.sh turnip_workdir/mesa-upstream
+        bash .github/scripts/generate-release-notes.sh "$RUNNER_TEMP/multidraw.md"
 
     - name: Check generated device table
       run: |
@@ -52,6 +62,24 @@ jobs:
           --xml src/freedreno/registers/adreno/a6xx.xml py-defines > "$RUNNER_TEMP/a6xx.py"
         python3 src/freedreno/common/freedreno_devices.py -p "$RUNNER_TEMP" > "$RUNNER_TEMP/devices.h"
         python3 "$GITHUB_WORKSPACE/.github/scripts/check-devices.py" "${{ matrix.variant }}" < "$RUNNER_TEMP/devices.h"
+
+        if [[ "${{ matrix.variant }}" == upstream ]]; then
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-a810.py" -p "$RUNNER_TEMP"
+          for patch in "$GITHUB_WORKSPACE"/patches/{shared,waves}/*.patch; do
+            git apply --check "$patch"
+          done
+        fi
+
+    - name: Check standalone Mesa series against pristine pin
+      if: matrix.variant == 'upstream'
+      env:
+        PATCH_ONLY: 1
+        PATCH_SET: upstream
+      run: |
+        for patch in patches/upstream/001*.patch; do
+          cmp "$patch" "patches/base/${patch##*/}"
+        done
+        bash upstream_patches.sh
 
   build:
     if: github.event_name == 'workflow_dispatch'

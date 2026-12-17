@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: A810 driver audit <a810-audit@localhost>
+Date: Sun, 13 Dec 2026 12:00:00 +0700
+Subject: [PATCH] freedreno: validate both A8XX cache layouts at generation time
+
+Reject oversized reservations before unsigned offset subtraction.
+Runtime assertions alone do not protect release builds. GMEM capacity
+is a top-level field. Both layouts use per-CCU sizes.
+
+Generated-by: LLM
+---
+diff --git a/src/freedreno/common/freedreno_dev_info.py b/src/freedreno/common/freedreno_dev_info.py
+--- a/src/freedreno/common/freedreno_dev_info.py
++++ b/src/freedreno/common/freedreno_dev_info.py
+@@ -308,6 +308,19 @@
+         for template in templates:
+             template.apply_props(self)
+ 
++        # Mirror both A8XX layouts in fd6_calc_gmem_cache_offsets().
++        if chip == CHIP.A8XX and self.gmem_size:
++            for mode in ("sysmem", "gmem"):
++                reserve = self.num_ccu * sum(
++                    getattr(self.props, f"{mode}_{field}")
++                    for field in ("vpc_attr_buf_size", "vpc_pos_buf_size",
++                                  "vpc_bv_pos_buf_size", "per_ccu_color_cache_size",
++                                  "per_ccu_depth_cache_size"))
++                if reserve > self.gmem_size:
++                    raise ValueError(
++                        f"A8XX {mode} caches need {reserve} bytes of GMEM, "
++                        f"only {self.gmem_size} available ({self.num_ccu} CCUs)")
++
+ 
+     def __str__(self):
+      return super(A6xxGPUInfo, self).__str__().replace('[', '{').replace("]", "}")

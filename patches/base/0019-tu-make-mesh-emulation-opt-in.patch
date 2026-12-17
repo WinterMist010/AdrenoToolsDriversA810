@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: A810 driver audit <a810-audit@localhost>
+Date: Sun, 13 Dec 2026 12:00:00 +0700
+Subject: [PATCH] tu: make bounded mesh emulation opt-in
+
+The chunk tables cap mesh dispatches at 2^16 workgroups. Vulkan
+requires maxMeshWorkGroupTotalCount of at least 2^22. Keep the
+compatibility path accessible for workloads known to fit.
+
+Generated-by: LLM
+---
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -205,8 +205,9 @@
+ static bool
+ tu_has_mesh_shader(const struct tu_physical_device *device)
+ {
+    return device->info->chip >= 7 &&
+-          device->info->cs_shared_mem_size >= 32 * 1024;
++          device->info->cs_shared_mem_size >= 32 * 1024 &&
++          debug_get_bool_option("TU_MESH_EMULATION", false);
+ }
+ 
+ static uint32_t
+@@ -1166,9 +1167,10 @@
+     */
+    p->requiredSubgroupSizeStages =
+       !pdevice->expose_double_threadsize
+          ? VK_SHADER_STAGE_ALL
+-         : (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT |
+-            VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT);
++         : (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_FRAGMENT_BIT);
++   if (pdevice->expose_double_threadsize && tu_has_mesh_shader(pdevice))
++      p->requiredSubgroupSizeStages |= VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT;
+ 
+    p->maxInlineUniformBlockSize = MAX_INLINE_UBO_RANGE;
+    p->maxPerStageDescriptorInlineUniformBlocks = MAX_INLINE_UBOS;

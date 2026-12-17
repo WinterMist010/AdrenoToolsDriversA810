@@ -13,7 +13,8 @@ Adreno 812 shares the 810 configuration and is untested.
    GPU, Android version, app, game and steps to reproduce.
 
 Start with **N** on Adreno 810/812. Use **U** to try newer Mesa changes and the local
-mesh shader, memory and draw-state patches.
+memory and draw-state patches. See the [A810 audit](patches/A810-AUDIT.md) and
+[rootless comparison tests](tests/a810/README.md).
 
 | Tag ending | Source | Local patches |
 | --- | --- | --- |
@@ -32,16 +33,18 @@ Set environment variables in the app before starting the game. Change one settin
 - For GMEM glitches or page faults on A830, try `TU_DEBUG=sysmem`.
 - For black artifacts, disable `DXVK_HUD`. For swizzling issues in Eden, try a higher render scale.
 - For games that reject Qualcomm GPUs, `TU_DEBUG=deck_emu` reports a Steam Deck GPU.
-- Both variants use shorter waits between A8xx sysmem subpasses. Set
-  `TU_SYSMEM_RELAX_WFI=false` to restore full waits. On U this also covers resolves.
+- N uses shorter waits between A8xx sysmem subpasses. Set
+  `TU_SYSMEM_RELAX_WFI=false` to restore full waits. U keeps full waits by default.
 
 ### U build settings
 
-U requests KGSL’s maximum power level for draw contexts. This can increase heat and
-battery use. To omit it, exclude `patches/base/perf-kgsl-pwr-constraint.py` from a local build.
+U leaves power management to KGSL. The separate `base power` patch set requests
+maximum power for draw contexts and can increase heat and battery use.
 
 | Setting | Effect |
 | --- | --- |
+| `TU_MESH_EMULATION=true` | Enable experimental compute-based mesh shaders. Large dispatches can exceed the emulation limits. |
+| `FD_DEV_FEATURES=extra_pvtmem=0` | Test Mesa’s original private-memory allocation without A81x padding. |
 | `TU_DRAW_STATE_SKIP_IDENTICAL=false` | Re-record identical dynamic draw states. |
 | `TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL=false` | Re-emit all pipeline groups on bind. |
 | `TU_DESC_SETS_SKIP_IDENTICAL=false` | Re-emit graphics descriptor state. |
@@ -54,8 +57,22 @@ battery use. To omit it, exclude `patches/base/perf-kgsl-pwr-constraint.py` from
 | `FD_DEV_FEATURES=disable_concurrent_binning=0` | Re-enable concurrent binning on A8xx. This has caused hangs. |
 
 `FD_DEV_FEATURES` accepts generated GPU properties such as `enable_lrz_fast_clear=0`.
-An unknown property can stop the driver from loading. The A810/812 topology of
-two shader processor cores and one CCU is set at build time.
+An unknown property can stop the driver from loading. U uses Mesa’s one-SP, one-CCU record
+and keeps two strides of scratch backing as a precaution.
+
+### Minecraft Java with Zink
+
+The ZIP supplies Turnip. Zink comes from the launcher or its renderer package.
+For an experimental U build with indexed multi-draw optimizations, use
+
+```bash
+PATCH_SET="base multidraw" BUILD_VERSION=multidrawU bash upstream_patches.sh
+```
+
+Both changes default to off. Test `TU_MULTIDRAW_INITIATOR=true` and
+`TU_MULTIDRAW_FIXED_VS=true` separately. They only affect
+`vkCmdDrawMultiIndexedEXT`. See the [comparison procedure](patches/multidraw/README.md)
+for MJLauncher/MojoLauncher with Sodium, vanilla and Iris. No on-device gains have been verified.
 
 ## Build locally
 
@@ -89,6 +106,7 @@ Keep local edits outside them.
 Run the corresponding build workflow with a version including N or U. It creates
 `tu_v<version>` unless **Publish a GitHub release** is unchecked. The workflow’s
 `changes` input overrides [.github/release-notes/changes.md](.github/release-notes/changes.md).
+If both are empty, U uses [upstream highlights](.github/release-notes/upstream.md).
 The [generator](.github/scripts/generate-release-notes.sh) adds build metadata, ZIP size,
 SHA-256, patch descriptions and commits since the previous release tag.
 

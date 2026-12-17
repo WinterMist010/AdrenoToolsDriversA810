@@ -1,0 +1,24 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9720,11 +9720,20 @@
+     */
+    static const bool reuse_initiator =
+       debug_get_bool_option("TU_MULTIDRAW_INITIATOR", false);
++   /* A shared base vertex and no VS driver parameters make all later
++    * tu6_emit_vs_params calls cache hits. The first draw still handles
++    * dirty state, firstInstance and changes since the preceding batch.
++    */
++   static const bool reuse_vs =
++      debug_get_bool_option("TU_MULTIDRAW_FIXED_VS", false);
++   const bool fixed_vs = reuse_vs && drawCount > 1 && pVertexOffset &&
++                         vs_params_offset(cmd) == 0;
+    uint32_t initiator = 0;
+    uint32_t i = 0;
+    vk_foreach_multi_draw_indexed(draw, i, pIndexInfo, drawCount, stride) {
+       int32_t vertexOffset = pVertexOffset ? *pVertexOffset : draw->vertexOffset;
+-      tu6_emit_vs_params(cmd, NULL, i, vertexOffset, firstInstance);
++      if (i == 0 || !fixed_vs)
++         tu6_emit_vs_params(cmd, NULL, i, vertexOffset, firstInstance);
+
+       if (i == 0)
+          tu6_draw_common<CHIP>(cmd, cs, true, max_index_count);

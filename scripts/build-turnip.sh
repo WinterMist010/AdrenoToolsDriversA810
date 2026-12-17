@@ -271,9 +271,14 @@ build_lib_for_android(){
     local cache="" pset
     derive_versions
 
-    for pset in $patchsets; do
-        apply_patch_dir "$pset"
-    done
+    local description="Better A810/812 support. Mesa $variant $mesaver ($srcsha) + patches ($patchsets)."
+    if [[ "$variant" == upstream && "$patchsets" == pristine ]]; then
+        description="Unpatched Mesa $mesaver ($srcsha), KGSL comparison build."
+    else
+        for pset in $patchsets; do
+            apply_patch_dir "$pset"
+        done
+    fi
 
     if [ "$PATCH_ONLY" = "1" ]; then
         echo -e "$green Patch-only run complete; stopping before the build. $nocolor"
@@ -349,7 +354,7 @@ EOF
 {
   "schemaVersion": 1,
   "name": "$meta_name",
-  "description": "Better A810/812 support. Mesa $variant $mesaver ($srcsha) + patches ($patchsets).",
+  "description": "$description",
   "author": "$author",
   "packageVersion": "1",
   "vendor": "Mesa",
