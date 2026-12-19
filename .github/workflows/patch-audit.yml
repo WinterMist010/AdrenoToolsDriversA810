@@ -34,7 +34,7 @@ jobs:
         VARIANT: ${{ matrix.notes }}
         CHECK_CATALOGUE: 1
       run: |
-        python3 -m py_compile patches/*/*.py .github/scripts/check-a810.py
+        python3 -m py_compile patches/*/*.py .github/scripts/check-*.py
         bash .github/scripts/generate-release-notes.sh
 
     - name: Apply patches strictly and check Python idempotency
@@ -65,6 +65,7 @@ jobs:
 
         if [[ "${{ matrix.variant }}" == upstream ]]; then
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-a810.py" -p "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-bandwidth.py"
           for patch in "$GITHUB_WORKSPACE"/patches/{shared,waves}/*.patch; do
             git apply --check "$patch"
           done
@@ -102,6 +103,10 @@ jobs:
       env:
         BUILD_VERSION: audit-upstream
       run: bash ./upstream_patches.sh
+
+    - name: Compile the rootless A810 probes
+      if: matrix.variant == 'upstream'
+      run: ANDROID_NDK_HOME="$PWD/turnip_workdir/android-ndk-r29" bash tests/a810/build.sh
 
     - name: Build fork (-N)
       if: matrix.variant == 'fork'

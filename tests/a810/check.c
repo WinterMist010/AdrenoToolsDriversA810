@@ -17,6 +17,8 @@
 #define INIT(type) .sType = VK_STRUCTURE_TYPE_##type
 enum { groups = 64, count = groups * 64, bytes = count * 4 };
 
+#include "render.h"
+
 static double now(void)
 {
     struct timespec ts;
@@ -46,6 +48,9 @@ int main(int argc, char **argv)
 #endif
     {
         void *lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#ifndef __ANDROID__
+        if (!lib) lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
         if (!lib) { fprintf(stderr, "%s\n", dlerror()); return 1; }
         get = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
         REQUIRE(get);
@@ -74,14 +79,19 @@ int main(int argc, char **argv)
     REQUIRE(sub.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT);
     REQUIRE(sub.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
     VkPhysicalDeviceSubgroupSizeControlFeatures control = {INIT(PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)};
+    const int graphics = getenv("A810_GRAPHICS") && !strcmp(getenv("A810_GRAPHICS"), "1");
+    VkPhysicalDeviceDynamicRenderingFeatures dynamic = {INIT(PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)};
+    if (graphics) control.pNext = &dynamic;
     VkPhysicalDeviceFeatures2 features = {INIT(PHYSICAL_DEVICE_FEATURES_2), .pNext=&control};
     GetPhysicalDeviceFeatures2(gpu, &features);
+    if (graphics) REQUIRE(dynamic.dynamicRendering);
     control.computeFullSubgroups = VK_FALSE;
     VkQueueFamilyProperties queues[64];
     n = 64;
     GetPhysicalDeviceQueueFamilyProperties(gpu, &n, queues);
     uint32_t family = 0;
-    while (family < n && !(queues[family].queueFlags & VK_QUEUE_COMPUTE_BIT)) ++family;
+    VkQueueFlags wanted = VK_QUEUE_COMPUTE_BIT | (graphics ? VK_QUEUE_GRAPHICS_BIT : 0);
+    while (family < n && (queues[family].queueFlags & wanted) != wanted) ++family;
     REQUIRE(family < n);
     float priority = 1;
     VkDeviceQueueCreateInfo qci = {INIT(DEVICE_QUEUE_CREATE_INFO), .queueFamilyIndex=family,
@@ -104,6 +114,7 @@ int main(int argc, char **argv)
     VkQueue queue;
     GetDeviceQueue(dev, family, 0, &queue);
     VkBufferCreateInfo bi = {INIT(BUFFER_CREATE_INFO), .size=bytes, .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
+    if (graphics) bi.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     VkBuffer buf;
     VK(CreateBuffer(dev, &bi, NULL, &buf));
     VkMemoryRequirements req;
@@ -155,6 +166,15 @@ int main(int argc, char **argv)
     VkCommandBufferAllocateInfo cmdInfo = {INIT(COMMAND_BUFFER_ALLOCATE_INFO), .commandPool=commands, .commandBufferCount=1};
     VkCommandBuffer cmd;
     VK(AllocateCommandBuffers(dev, &cmdInfo, &cmd));
+    if (graphics) {
+        LOAD(GetPhysicalDeviceImageFormatProperties);
+        VkImageFormatProperties format;
+        VK(GetPhysicalDeviceImageFormatProperties(gpu, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_TYPE_2D,
+           VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &format));
+        int msaa = !!(format.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
+        if (!msaa) puts("4x resolve SKIP unsupported format sample count");
+        check_rendering(get, instance, dev, queue, commands, cmd, &mem, buf, mapped, msaa);
+    }
     const uint32_t cases[][3] = {{16,1,0}, {32,1,0}, {48,1,0}, {64,1,0}, {16,256,0}, {16,1,32}, {16,1,64}};
     unsigned passed = 0;
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {

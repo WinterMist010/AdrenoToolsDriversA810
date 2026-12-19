@@ -2,3 +2,5 @@
 - Restored Mesa’s A810/812 cache layout, 32×16 tile alignment, 32 KiB shared memory and 16-wave limits. Preserved extra private-memory backing separately.
 - Kept full synchronization, sample shading and normal power management by default. Mesh emulation now requires `TU_MESH_EMULATION=true` because its workgroup limits are below Vulkan requirements.
 - Fixed both layout checks and private-memory allocation retries. Physical A810 testing is pending.
+- A810/812 skip sysmem flushes dedicated to empty resolve lists. Set `TU_SYSMEM_SKIP_EMPTY_RESOLVES=false` to restore them.
+- Corrected bandwidth accounting and reduced autotune storage. Try `TU_A81X_PROFILE_DX=true` for experimental DXVK/vkd3d profiling. No measured speedup is claimed for either memory type.

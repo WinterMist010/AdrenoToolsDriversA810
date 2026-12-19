@@ -1,0 +1,71 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 9115abe..c2506ff 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -24,6 +24,8 @@
+ #include "tu_knl.h"
+ #include "tu_pass.h"
+
++#include "util/u_debug.h"
++
+ /** Compile-time debug options **/
+
+ #define TU_AUTOTUNE_DEBUG_LOG_BASE      0
+@@ -263,20 +265,42 @@ tu_autotune::atomic_config_t::compare_and_store(config_t expected, config_t upda
+                                               std::memory_order_acquire, std::memory_order_relaxed);
+ }
+
++/* The DX engine rule in 00-turnip-defaults.conf selects prefer_sysmem.
++ * Profile only that preference, leaving explicit overrides and other
++ * applications (including per-game prefer_gmem rules) alone.
++ */
++static bool
++tu_profile_dx(uint64_t chip_id, const char *engine, std::string_view preference)
++{
++   const uint64_t id = chip_id & ~UINT64_C(0xffff00000000);
++   if ((id != 0x44010000 && id != 0x44010200) || !engine ||
++       preference != "prefer_sysmem")
++      return false;
++
++   const std::string_view name(engine);
++   return (name.find("DXVK") != std::string_view::npos ||
++           name.find("vkd3d") != std::string_view::npos) &&
++          !os_get_option("tu_autotune_algorithm") &&
++          debug_get_bool_option("TU_A81X_PROFILE_DX", false);
++}
++
+ tu_autotune::config_t
+ tu_autotune::get_env_config()
+ {
+-   static std::once_flag once;
+-   static config_t at_config;
+-   std::call_once(once, [&] {
++   /* Engine rules and supported flags belong to this instance/device. */
++   const config_t at_config = [&] {
+       algorithm algo = algorithm::DEFAULT;
+       const char *algo_str = os_get_option("TU_AUTOTUNE_ALGO");
+       std::string_view algo_strv;
+
+       if (algo_str)
+          algo_strv = algo_str;
+-      else if (device->instance->drirc.perf.autotune_algo)
++      else if (device->instance->drirc.perf.autotune_algo) {
+          algo_strv = device->instance->drirc.perf.autotune_algo;
++         if (tu_profile_dx(device->physical_device->dev_id.chip_id,
++                           device->instance->vk.app_info.engine_name, algo_strv))
++            algo_strv = "profiled";
++      }
+
+       if (!algo_strv.empty()) {
+          if (algo_strv == "bandwidth") {
+@@ -319,8 +343,8 @@ tu_autotune::get_env_config()
+       }
+
+       assert(static_cast<uint8_t>(mod_flags) == mod_flags);
+-      at_config = config_t(algo, static_cast<uint8_t>(mod_flags));
+-   });
++      return config_t(algo, static_cast<uint8_t>(mod_flags));
++   }();
+
+    if (TU_DEBUG(STARTUP))
+       mesa_logi("TU_AUTOTUNE: %s", at_config.to_string().c_str());

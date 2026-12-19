@@ -18,6 +18,7 @@ deliberate test, but releases should use the pins above.
 | `0000` device and workarounds | whitebelyash/DVD, Banners-Turnip, WinterMist010 and Karmjit Mahil | Keep A81x scratch and UBWC controls, binning workaround, deck_emu and render-mode controls. Inherit the pinned topology and cache layouts. |
 | `0001`–`0017` | Max's Tech Review, Hugo223, Vauzi-17, Droid-Deck/Drivers, whitebelyash/mesa-unified#12 and local fixes | Mesh and subgroup emulation, cache and KGSL fixes. 0006 is now opt-in. 0014 also releases partial pipeline state. 0016 checks both layouts. |
 | `0018`, `0019`, `0068` | A810 audit and WinterMist010's 2SP experiment | Retry-safe private memory, bounded mesh emulation opt-in and extra scratch without SP count changes. |
+| `0020`–`0024` | Local U bandwidth review against cad5ef5553b | A81x empty resolve checks, bandwidth estimates, autotune storage, UBWC diagnostics and optional DX profiling. |
 | `51`–`52`, `54`–`56`, `58`–`64`, `66`, `69` | whitebelyash, Vauzi-17, WinterMist010 | Register workarounds, LRZ, state reuse and scheduling. 66 now avoids dynamic descriptors. |
 | `add_ubwc_swapchain_usage.py` | WinterMist010 | Request UBWC swapchain allocation. |
 

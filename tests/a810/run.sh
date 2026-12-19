@@ -13,6 +13,8 @@ cleanup() {
     rm -rf "$tmp"
 }
 trap cleanup EXIT
+graphics=0
+if [[ "${A810_GRAPHICS:-0}" == 1 ]]; then graphics=1; fi
 args=
 if (( $# )); then
     label="$(basename "$1" .zip)"
@@ -34,7 +36,7 @@ echo "Writing $log"
         if [ -r "$f" ]; then echo "$key"; cat "$f" || true; fi
       done'
     status=0
-    adb shell "cd '$remote' && chmod 700 check && timeout 90 ./check $args" || status=$?
+    adb shell "cd '$remote' && chmod 700 check && A810_GRAPHICS=$graphics timeout 90 ./check $args" || status=$?
     adb logcat -d -t 200 | grep -Ei 'kgsl|freedreno|turnip|vulkan|gpu fault' || true
     exit "$status"
 } 2>&1 | tee "$log"

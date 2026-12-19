@@ -1,6 +1,42 @@
 # Adreno 810 audit for Mesa cad5ef5553b
 
-The working tree entering the review applied 41 changes to upstream Mesa. The revised U build applies 38. This is a source and build audit. No A810 trace, retail firmware dump or on-device test result was available for independent verification. The separate N fork was outside the review.
+The working tree entering the review applied 41 changes to upstream Mesa. The first audit left 38 changes at `4c23dec`. The bandwidth review adds five and revises patch 63, bringing U to 43. This is a source and build audit. No A810 trace, retail firmware dump or on-device test result was available for independent verification. The separate N fork was outside the review.
+
+## Bandwidth review
+
+A810 and A812 share a GPU record across memory configurations. Peak bandwidth alone does
+not predict frame time. The effective cost also depends on cache reuse, compression, binning,
+overdraw and whether the game is CPU-limited. The following changes retain shader quality,
+sampling, physical cache sizes and the automatic power policy.
+
+- **0020** — `tu_setup_dynamic_render_pass` assigns resolve slots even with
+  `VK_RESOLVE_MODE_NONE`. The sysmem helpers used to clean caches and wait before
+  discovering that every slot was unused. Check the final slot list first on the two
+  A81x chip IDs, ignoring fuse bits. Real blits retain all cache operations and waits.
+  The check sits inside the two blit helpers, so it cannot skip caller-side clears,
+  subpass barriers or epilogues. Test subsequent reads for stale data on hardware.
+- **0021 and 63** — Count separate D32S8 planes, charge fixed-function resolves by source
+  and destination, and clear stale dynamic depth/stencil costs. Use 64-bit pixel counts.
+  The non-FDM tile loop calls `tu6_render_tile` once per grid position. Layer count already
+  affects tile size and pixel traffic. Charge the 8192-byte estimate once per position,
+  with overflow checks on overrides. The model still approximates cache and compression effects.
+- **0022** — `rp_gpu_data` holds the per-tile sample accumulator. Reserve the extra
+  16 bytes per tile only for tile timestamps. Recompute active metrics when flags change,
+  ignore unavailable buffers and skip zero-duration timing samples. This reduces allocator
+  and initialization work. The saving is not a measurement of external DRAM traffic.
+- **0023** — Log per-plane layout decisions after `fdl6_layout_image`. A81x inherits storage
+  image UBWC support. A mutable format list can still include incompatible formats or be
+  absent. Host transfers, linear modifiers and separate stencil constrain compression.
+  An Android allocation request does not prove a compressed import. Keep Mesa's checks and
+  the existing swapchain request. Inspect final layouts with `TU_LOG_UBWC=true`.
+- **0024** — The pinned `00-turnip-defaults.conf` prefers sysmem for DXVK and vkd3d.
+  The optional profile mode measures eligible passes including binning time. Resolve
+  the policy per device so another instance cannot inherit it. Forced render modes,
+  application exceptions and explicit algorithm overrides retain priority. The profiler
+  can explore slow modes and split history when translation layers split passes.
+
+The host checks exercise patched code with mock command recording and allocation. See the
+[device protocol](../tests/a810/README.md#bandwidth-comparison) before changing defaults.
 
 ## Hardware evidence
 

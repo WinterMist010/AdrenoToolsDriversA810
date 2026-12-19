@@ -1,0 +1,65 @@
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 316a217..a330039 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -31,6 +31,7 @@
+ #include "tu_tile_config.h"
+ #include "tu_tracepoints.h"
+ #include "tu_trace_bin_layout.h"
++#include "util/u_debug.h"
+
+ enum tu_cmd_buffer_status {
+    TU_CMD_BUFFER_STATUS_IDLE = 0,
+@@ -2016,6 +2017,30 @@ tu6_emit_sysmem_resolve(struct tu_cmd_buffer *cmd,
+                            cmd->state.render_areas);
+ }
+
++/* Dynamic rendering reserves a slot even for VK_RESOLVE_MODE_NONE.
++ * Only the CP_BLIT work owns these waits. Keep all barriers and clears
++ * outside the resolve helpers, including those at subpass transitions.
++ */
++static bool
++tu_skip_empty_resolves(uint64_t chip_id, const struct tu_subpass_attachment *slots,
++                       unsigned count)
++{
++   const uint64_t id = chip_id & ~UINT64_C(0xffff00000000);
++   if (id != 0x44010000 && id != 0x44010200)
++      return false;
++
++   static const bool enabled =
++      debug_get_bool_option("TU_SYSMEM_SKIP_EMPTY_RESOLVES", true);
++   if (!enabled)
++      return false;
++
++   for (unsigned i = 0; i < count; i++) {
++      if (slots[i].attachment != VK_ATTACHMENT_UNUSED)
++         return false;
++   }
++   return true;
++}
++
+ template <chip CHIP>
+ static void
+ tu6_emit_sysmem_resolves(struct tu_cmd_buffer *cmd,
+@@ -2023,6 +2048,10 @@ tu6_emit_sysmem_resolves(struct tu_cmd_buffer *cmd,
+                          const struct tu_subpass *subpass)
+ {
+    if (subpass->resolve_attachments) {
++      if (tu_skip_empty_resolves(cmd->device->physical_device->dev_id.chip_id,
++                                 subpass->resolve_attachments, subpass->resolve_count))
++         return;
++
+       /* From the documentation for vkCmdNextSubpass, section 7.4 "Render Pass
+        * Commands":
+        *
+@@ -2089,6 +2118,10 @@ tu6_emit_sysmem_unresolves(struct tu_cmd_buffer *cmd,
+                            const struct tu_subpass *subpass)
+ {
+    if (subpass->unresolve_count) {
++      if (tu_skip_empty_resolves(cmd->device->physical_device->dev_id.chip_id,
++                                 subpass->unresolve_attachments, subpass->unresolve_count))
++         return;
++
+       /* Similar to above, we need to explicitly flush afterwards to keep this
+        * in sync with draw commands. However we also don't currently insert
+        * dependencies when a resolve is followed by an unresolve so we also

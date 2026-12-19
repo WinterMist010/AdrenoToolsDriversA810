@@ -36,6 +36,15 @@ Set environment variables in the app before starting the game. Change one settin
 - N uses shorter waits between A8xx sysmem subpasses. Set
   `TU_SYSMEM_RELAX_WFI=false` to restore full waits. U keeps full waits by default.
 
+### U bandwidth tests on LPDDR4X and LPDDR5X
+
+Use the same ZIP for both memory types. Turnip cannot infer DRAM bandwidth from the GPU ID.
+Matching DXVK and vkd3d sessions normally prefer system memory. The tile cost only affects
+the bandwidth algorithm. To compare per-pass GPU timings instead, enable
+`TU_A81X_PROFILE_DX=true` and restart the game. Warm up the scene before recording times.
+The profiler occasionally tries the slower mode and can increase stutter. See the
+[comparison procedure](tests/a810/README.md#bandwidth-comparison) for controls and rollback.
+
 ### U build settings
 
 U leaves power management to KGSL. The separate `base power` patch set requests
@@ -49,6 +58,9 @@ maximum power for draw contexts and can increase heat and battery use.
 | `TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL=false` | Re-emit all pipeline groups on bind. |
 | `TU_DESC_SETS_SKIP_IDENTICAL=false` | Re-emit graphics descriptor state. |
 | `TU_VB_SKIP_IDENTICAL=false` | Re-record unchanged vertex buffers. Dynamic strides update either way. |
+| `TU_SYSMEM_SKIP_EMPTY_RESOLVES=false` | Restore the original cache operations and waits for empty resolve lists on A810/812. Real resolves keep their waits either way. |
+| `TU_A81X_PROFILE_DX=true` | Opt into Mesa's GPU timing algorithm on A810/812 for DXVK or vkd3d with the default sysmem preference. Explicit `TU_AUTOTUNE_ALGO` takes priority. |
+| `TU_LOG_UBWC=true` | Log per-plane layout decisions and UBWC fallback reasons. Disable during benchmarking. |
 | `TU_AT_GMEM_TILE_OVERHEAD=0` | Remove the autotuner’s per-tile cost (8192 bytes on A810/812). |
 | `TU_IR3_SCHED_LOWER_LIVE=false` | Restore the original ir3 scheduling tie-breaker. |
 | `FD_DEV_FEATURES=has_fs_wave_pair_mode=0` | Disable paired fragment dispatch and its ir3 occupancy adjustment. Use fresh shader and pipeline caches for each comparison. |

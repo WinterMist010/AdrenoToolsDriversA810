@@ -1,0 +1,99 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index ce8927f..c437f13 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1055,16 +1055,16 @@ struct tu_autotune::rp_history {
+                                    const struct tu_framebuffer *framebuffer,
+                                    const struct tu_render_pass_state *rp_state)
+       {
+-         uint32_t pass_pixel_count = 0;
++         uint64_t pass_pixel_count = 0;
+          if (cmd_state->per_layer_render_area) {
+             for (unsigned i = 0; i < cmd_state->pass->num_views; i++) {
+                const VkExtent2D &extent = cmd_state->render_areas[i].extent;
+-               pass_pixel_count += extent.width * extent.height;
++               pass_pixel_count += uint64_t(extent.width) * extent.height;
+             }
+          } else {
+             const VkExtent2D &extent = cmd_state->render_areas[0].extent;
+             pass_pixel_count =
+-               extent.width * extent.height * MAX2(cmd_state->pass->num_views, cmd_state->framebuffer->layers);
++               uint64_t(extent.width) * extent.height * MAX2(cmd_state->pass->num_views, cmd_state->framebuffer->layers);
+          }
+
+          uint64_t sysmem_bandwidth = static_cast<uint64_t>(pass->sysmem_bandwidth_per_pixel) * pass_pixel_count;
+diff --git a/src/freedreno/vulkan/tu_pass.cc b/src/freedreno/vulkan/tu_pass.cc
+index 613ccf5..00b289f 100644
+--- a/src/freedreno/vulkan/tu_pass.cc
++++ b/src/freedreno/vulkan/tu_pass.cc
+@@ -919,14 +919,50 @@ tu_render_pass_bandwidth_config(struct tu_render_pass *pass)
+       if (att->store)
+          pass->gmem_bandwidth_per_pixel += att->cpp;
+
+-      /* approximate tu_clear_sysmem_attachment */
+-      if (att->clear_mask)
++      /* D32S8 has independent depth and stencil planes. cpp only
++       * describes depth, whereas packed D24S8 already combines both.
++       */
++      if (att->format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
++         if (att->load_stencil)
++            pass->gmem_bandwidth_per_pixel += att->samples;
++         if (att->store_stencil)
++            pass->gmem_bandwidth_per_pixel += att->samples;
++         if (att->clear_mask & VK_IMAGE_ASPECT_DEPTH_BIT)
++            pass->sysmem_bandwidth_per_pixel += att->cpp;
++         if (att->clear_mask & VK_IMAGE_ASPECT_STENCIL_BIT)
++            pass->sysmem_bandwidth_per_pixel += att->samples;
++      } else if (att->clear_mask) {
+          pass->sysmem_bandwidth_per_pixel += att->cpp;
++      }
++   }
++
++   /* Charge the actual fixed-function resolve pairs. tu_resolve_sysmem
++    * copies both planes for D32S8 destinations, but only the selected
++    * plane for a D32S8 source resolved into D32 or S8.
++    */
++   for (uint32_t i = 0; i < pass->subpass_count; i++) {
++      const auto &subpass = pass->subpasses[i];
++      for (uint32_t j = 0; j < subpass.resolve_count; j++) {
++         const uint32_t dst_idx = subpass.resolve_attachments[j].attachment;
++         if (dst_idx == VK_ATTACHMENT_UNUSED)
++            continue;
++         const uint32_t src_idx = tu_subpass_get_attachment_to_resolve(&subpass, j);
++         if (src_idx == VK_ATTACHMENT_UNUSED)
++            continue;
+
+-      /* approximate tu6_emit_sysmem_resolves */
+-      if (att->will_be_resolved) {
+-         pass->sysmem_bandwidth_per_pixel +=
+-            att->cpp + att->cpp / att->samples;
++         const auto &src = pass->attachments[src_idx];
++         const auto &dst = pass->attachments[dst_idx];
++         uint32_t read = src.cpp;
++         uint32_t write = dst.cpp;
++         if (dst.format == VK_FORMAT_D32_SFLOAT_S8_UINT) {
++            write += dst.samples;
++            if (src.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
++               read += src.samples;
++         } else if (src.format == VK_FORMAT_D32_SFLOAT_S8_UINT &&
++                    dst.format == VK_FORMAT_S8_UINT) {
++            read = src.samples;
++         }
++         pass->sysmem_bandwidth_per_pixel += read + write;
+       }
+    }
+ }
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 3774ed0..6c24a9c 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -3193,6 +3193,9 @@ tu_calc_bandwidth(struct tu_bandwidth *bandwidth,
+    }
+
+    bandwidth->color_bandwidth_per_sample = total_bpp / 8;
++   /* Dynamic state can reuse this record after an attachment disappears. */
++   bandwidth->depth_cpp_per_sample = 0;
++   bandwidth->stencil_cpp_per_sample = 0;
+
+    if (rp->attachments & MESA_VK_RP_ATTACHMENT_DEPTH_BIT) {
+       bandwidth->depth_cpp_per_sample = util_format_get_component_bits(
