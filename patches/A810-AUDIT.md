@@ -1,6 +1,6 @@
 # Adreno 810 audit for Mesa cad5ef5553b
 
-The working tree entering the review applied 41 changes to upstream Mesa. The first audit left 38 changes at `4c23dec`. The bandwidth review adds five and revises patch 63, bringing U to 43. This is a source and build audit. No A810 trace, retail firmware dump or on-device test result was available for independent verification. The separate N fork was outside the review.
+The working tree entering the review applied 41 changes to upstream Mesa. The first audit left 38 changes at `4c23dec`. The bandwidth review adds five and revises patch 63, bringing U to 43 at `bedf359`. Patch 0025 brings the current base to 44. This is a source and build audit. No A810 trace, retail firmware dump or on-device test result was available for independent verification. The separate N fork was outside the review.
 
 ## Bandwidth review
 
@@ -37,6 +37,27 @@ sampling, physical cache sizes and the automatic power policy.
 
 The host checks exercise patched code with mock command recording and allocation. See the
 [device protocol](../tests/a810/README.md#bandwidth-comparison) before changing defaults.
+
+## V4U comparison
+
+The published [V4U release](https://github.com/WinterMist010/AdrenoToolsDriversA810/releases/tag/tu_v4U)
+used builder `0d6ee01` and Mesa `8d2f221fb675f26970e3b22b6d65bec5a3ef4e1d`.
+The power patch ran in that release. It was moved out of base before both the first
+audit control and the bandwidth build. Patch 0025 restores the KGSL context flag
+and power property as a runtime option. The default stays off in base. A successful
+ioctl establishes kernel acceptance only. Thermal and firmware limits still apply.
+
+The public [DriverLab speed runner](https://github.com/The412Banner/DriverLab/blob/df958fb5b722d0e40e7e6d6cb9d4317295f894b6/native/dlbench/dlbench.c)
+uses Vulkan 1.0 render passes with one sample, no resolve attachments and no DX engine name.
+The compute and bandwidth scenes dispatch compute. Neither the DX algorithm override nor
+the dynamic rendering empty-slot guard should directly speed these paths under normal
+settings. Several scenes record once and resubmit the same commands. Compare GPU and
+wall times separately. The installed DriverLab version and thermal state remain unknown.
+
+Other differences include the shader compiler, descriptor prefetch, modeled resident
+waves, render cache reservations, alignment, waits and the Mesa revision. The historical
+stack also suppresses some requested sample shading. Preserve current rendering rules
+in the power comparison. Do not infer a specific cause from the aggregate score.
 
 ## Hardware evidence
 

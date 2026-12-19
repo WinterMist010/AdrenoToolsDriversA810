@@ -66,6 +66,7 @@ jobs:
         if [[ "${{ matrix.variant }}" == upstream ]]; then
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-a810.py" -p "$RUNNER_TEMP"
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-bandwidth.py"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-kgsl-power.py"
           for patch in "$GITHUB_WORKSPACE"/patches/{shared,waves}/*.patch; do
             git apply --check "$patch"
           done

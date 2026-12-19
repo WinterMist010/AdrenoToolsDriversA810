@@ -42,6 +42,10 @@ struct tu_cmd_buffer { Device *device; struct { tu_render_pass *pass; } state; }
 struct tu_cs { std::vector<event> packets; };
 template <chip> void tu_emit_event_write(tu_cmd_buffer *, tu_cs *cs, event e) { cs->packets.push_back(e); }
 void tu_cs_emit_wfi(tu_cs *cs) { cs->packets.push_back(WAIT); }
+// V4U can opt into a shorter wait. Exercise its full-wait setting here.
+bool debug_get_option_tu_sysmem_relax_wfi() { return false; }
+constexpr event CP_WAIT_FOR_ME = WAIT;
+void tu_cs_emit_pkt7(tu_cs *cs, event packet, unsigned) { cs->packets.push_back(packet); }
 template <chip> void tu6_emit_sysmem_resolve(tu_cmd_buffer *, tu_cs *cs, unsigned, unsigned, unsigned)
 { cs->packets.push_back(BLIT); }
 template <chip> void tu6_emit_sysmem_unresolve(tu_cmd_buffer *, tu_cs *cs, unsigned, unsigned, unsigned)

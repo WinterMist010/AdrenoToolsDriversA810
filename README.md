@@ -47,11 +47,14 @@ The profiler occasionally tries the slower mode and can increase stutter. See th
 
 ### U build settings
 
-U leaves power management to KGSL. The separate `base power` patch set requests
-maximum power for draw contexts and can increase heat and battery use.
+U uses normal KGSL power management by default. V4U requested maximum GPU power
+for every draw context. The `base power` build restores that request by default.
+Both new builds accept the switch below. The kernel can reject or limit requests.
+See the [DriverLab comparison](tests/a810/README.md#driverlab-and-v4u) for testing.
 
 | Setting | Effect |
 | --- | --- |
+| `TU_KGSL_MAX_POWER=true` | Request maximum GPU power like V4U. May increase heat and battery use. Set `false` to disable even in `base power`. Restart the app after changing it. |
 | `TU_MESH_EMULATION=true` | Enable experimental compute-based mesh shaders. Large dispatches can exceed the emulation limits. |
 | `FD_DEV_FEATURES=extra_pvtmem=0` | Test Mesa’s original private-memory allocation without A81x padding. |
 | `TU_DRAW_STATE_SKIP_IDENTICAL=false` | Re-record identical dynamic draw states. |

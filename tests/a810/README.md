@@ -45,7 +45,7 @@ All use Mesa cad5ef5553b, Android arm64, NDK r29 and the builder’s API 35 comp
 | Upstream | Five independent Mesa patches without the local feature stack | `upstream` |
 | B | Original 41-patch working tree at audit start, including power request and relaxed waits | Archived pre-audit stack |
 | C | First audit control, 38 patches | `base` at `4c23dec` |
-| U | Bandwidth candidate, 43 patches | Current `base` |
+| U | Bandwidth candidate, 43 patches | `base` at `bedf359` |
 | D-shared | C with 64 KiB advertised on A81x | `base shared` |
 | D-waves | C with 32 resident waves and 16 waves per workgroup | `base waves` |
 | D-tiles | C with 64×32 alignment | Base plus the optional tiling script only |
@@ -112,3 +112,29 @@ A810_GRAPHICS=1 bash turnip_workdir/a810-tests/run.sh /tmp/Turnip-A81X-V4c23dec-
 ```
 
 The build script uses glslangValidator, spirv-val, the Mesa Android stub headers and ANDROID_NDK_HOME or turnip_workdir/android-ndk-r29. For a host smoke test, compile check.c with a C11 compiler and -ldl, then run beside check.spv using a Vulkan 1.3 software ICD. Host results validate the harness only.
+
+## DriverLab and V4U
+
+Import the **clock-testU** ZIP. Use it for both sides with identical settings except
+`TU_KGSL_MAX_POWER=false` on A and `TU_KGSL_MAX_POWER=true` on B. If the app requires
+separate drivers, use the previous bandwidthU ZIP on A and clock-testU on B.
+Restart the test process between settings. Keep the same resolution, duration, power mode
+and starting temperature. Reverse A/B order and repeat at least three times. Stop if hot.
+
+Record scene names, median wall time, GPU time where available, and image differences.
+Compare B to the published V4U separately. If B recovers the gap consistently, the
+power request is implicated. Check `TU_DEBUG=startup` for kernel acceptance or fallback
+in a separate run. If only graphics lags, compare `TU_DEBUG=sysmem` on both drivers.
+This control cannot diagnose compute-only slowdowns. Leave DX profiling off.
+
+**4U-BW** is a historical comparison with V4U's original Mesa and patches plus 0020–0024
+and revised 63. It retains V4U's power request, relaxed waits, sample shading shortcuts
+and unverified cache layout. Its power setting is fixed as in V4U. Use the modern build
+for image-quality comparisons. No on-device recovery is established.
+
+Rebuild from a checkout containing the V4U tag history with separate work directories.
+
+```bash
+PATCH_SET="base power" BUILD_VERSION=4U-clock-testU bash upstream_patches.sh
+bash scripts/build-v4u-bandwidth.sh
+```

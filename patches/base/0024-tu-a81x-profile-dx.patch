@@ -2,8 +2,7 @@ diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autot
 index 9115abe..c2506ff 100644
 --- a/src/freedreno/vulkan/tu_autotune.cc
 +++ b/src/freedreno/vulkan/tu_autotune.cc
-@@ -24,6 +24,8 @@
- #include "tu_knl.h"
+@@ -25,5 +25,7 @@
  #include "tu_pass.h"
 
 +#include "util/u_debug.h"

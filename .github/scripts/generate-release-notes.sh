@@ -67,6 +67,7 @@ declare -A DESC=(
   ["0022-tu-autotune-metric-storage.patch"]="Allocate per-tile timestamps only when requested. Drop inactive metrics, failed allocations and zero-duration timing samples."
   ["0023-tu-log-ubwc-decisions.patch"]="Log image layout and compression decisions with \`TU_LOG_UBWC=true\`. Compression rules are unchanged."
   ["0024-tu-a81x-profile-dx.patch"]="Opt into measured render-mode selection for A810/812 DXVK and vkd3d with \`TU_A81X_PROFILE_DX=true\`. Preserve engine defaults unless enabled."
+  ["0025-tu-switchable-kgsl-power.patch"]="Make the V4U KGSL maximum power request available via \`TU_KGSL_MAX_POWER=true\`. Off by default in base. May increase heat and battery use."
   ["0068-tu-a81x-private-memory-padding.patch"]="Keep a second scratch stride on A810/812 without changing Mesa’s SP count."
   ["a81x-shared.patch"]="Experiment with 64 KiB compute shared memory on the A810/812 entry only."
   ["a81x-waves.patch"]="Experiment with 32 resident waves while retaining the 16-wave workgroup ceiling."
@@ -104,7 +105,7 @@ declare -A DESC=(
   ["64-tu-pipeline-draw-state-skip-identical.py"]="skips re-emitting identical pipeline draw-state groups on same-object rebinds (\`TU_PIPELINE_DRAW_STATE_SKIP_IDENTICAL\`, default true)."
   ["65-a8xx-sysmem-resolve-wfi-relax.py"]="extends 57's sysmem WFI relaxation to the resolve/unresolve paths; reuses the \`TU_SYSMEM_RELAX_WFI\` knob."
   ["66-tu-desc-sets-skip-identical.py"]="skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
-  ["perf-kgsl-pwr-constraint.py"]="pins the KGSL context to the GPU maximum power level (PWR_MAX) for bursty emulator frames. Trades battery life/thermals for peak clocks (Vauzi-17)."
+  ["perf-kgsl-pwr-constraint.py"]="Enable the V4U KGSL power request by default in this build. Set \`TU_KGSL_MAX_POWER=false\` for normal power management (Vauzi-17)."
   ["69-tu-vb-skip-identical.py"]="Reuse unchanged vertex-buffer bindings while updating dynamic strides. Set \`TU_VB_SKIP_IDENTICAL=false\` to record every bind."
   ["add_ubwc_swapchain_usage.py"]="request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
 
