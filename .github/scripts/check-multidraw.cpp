@@ -14,7 +14,7 @@ struct Shader { bool variant; };
 struct tu_cmd_buffer {
    tu_cs draw_cs;
    unsigned rp_trace = 0, init_calls = 0, vs_calls = 0;
-   bool driver_params;
+   bool driver_params, draw_ready = false;
    struct {
       Shader *shaders[1];
       unsigned dirty = 0, vs_params = 0;
@@ -34,8 +34,9 @@ bool debug_get_bool_option(const char *name, bool fallback) {
 }
 unsigned vs_params_offset(VkCommandBuffer cmd) { return cmd->driver_params; }
 unsigned tu_draw_initiator(VkCommandBuffer cmd, unsigned source) {
+   assert(cmd->draw_ready);
    ++cmd->init_calls;
-   return source;
+   return source | (cmd->state.shaders[MESA_SHADER_TESS_CTRL]->variant ? 0x100 : 0);
 }
 void tu_cs_emit(tu_cs *cs, uint64_t value) { cs->words.push_back(value); }
 void tu_cs_emit_qw(tu_cs *cs, uint64_t value) { tu_cs_emit(cs, value); }
@@ -59,6 +60,7 @@ void tu6_emit_vs_params(VkCommandBuffer cmd, void *, unsigned id,
 template<int CHIP>
 void tu6_draw_common(VkCommandBuffer cmd, tu_cs *cs, bool indexed, unsigned count) {
    assert(indexed);
+   cmd->draw_ready = true;
    tu_cs_emit_pkt7(cs, count, cmd->state.vs_params);
    cmd->state.dirty = 0;
 }
@@ -77,15 +79,19 @@ int main() {
       tu_cmd_buffer a{};
       a.state.shaders[0] = &shader;
       a.driver_params = params;
-      auto b = a;
+      auto b = a, base = a;
       auto offset = fixed ? &shared : nullptr;
       baseline<8>(&a, n, &draws[0].draw, 2, 7, stride, offset);
+      base_loop<8>(&base, n, &draws[0].draw, 2, 7, stride, offset);
+      assert(a.draw_cs.words == base.draw_cs.words && a.rp_trace == base.rp_trace);
+      assert(a.state.dirty == base.state.dirty && a.state.vs_params == base.state.vs_params);
       tu_CmdDrawMultiIndexedEXT<8>(&b, n, &draws[0].draw, 2, 7, stride, offset);
       assert(a.draw_cs.words == b.draw_cs.words && a.rp_trace == b.rp_trace);
       assert(a.state.dirty == b.state.dirty && a.state.vs_params == b.state.vs_params);
       bool reuse = debug_get_bool_option("TU_MULTIDRAW_INITIATOR", false);
       bool skip = debug_get_bool_option("TU_MULTIDRAW_FIXED_VS", false);
       assert(b.init_calls == (reuse && n ? 1 : n));
+      assert(base.init_calls == b.init_calls && base.vs_calls == n);
       assert(b.vs_calls == (skip && fixed && !params && n ? 1 : n));
    }
 }

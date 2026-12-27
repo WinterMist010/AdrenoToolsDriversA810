@@ -1,0 +1,32 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9092,11 +9092,17 @@
+                                cmd->state.dynamic_state[i]);
+       }
+    } else {
+-      /* emit draw states that were just updated */
++      /* Full restores above already disable the empty prefetch group.
++       * Only A6xx pipelines can enable it. The actual descriptor bases
++       * and their invalidations were emitted by tu6_emit_descriptor_sets.
++       */
++      const bool emit_desc_load = (dirty & TU_CMD_DIRTY_DESC_SETS) &&
++                                  (CHIP == A6XX || cmd->state.load_state.size);
++
+       uint32_t draw_state_count =
+          util_bitcount(dynamic_draw_state_dirty) +
+          ((dirty & TU_CMD_DIRTY_SHADER_CONSTS) ? 1 : 0) +
+-         ((dirty & TU_CMD_DIRTY_DESC_SETS) ? 1 : 0) +
++         (emit_desc_load ? 1 : 0) +
+          ((dirty & TU_CMD_DIRTY_VERTEX_BUFFERS) ? 1 : 0) +
+          ((dirty & TU_CMD_DIRTY_VS_PARAMS) ? 1 : 0) +
+          (dirty_fs_params ? 1 : 0) +
+@@ -9107,8 +9113,7 @@
+
+       if (dirty & TU_CMD_DIRTY_SHADER_CONSTS)
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_CONST, cmd->state.shader_const);
+-      if (dirty & TU_CMD_DIRTY_DESC_SETS) {
+-         /* tu6_emit_descriptor_sets emitted the cmd->state.desc_sets draw state. */
++      if (emit_desc_load) {
+          tu_cs_emit_draw_state(cs, TU_DRAW_STATE_DESC_SETS_LOAD, cmd->state.load_state);
+       }
+       if (dirty & TU_CMD_DIRTY_VERTEX_BUFFERS)

@@ -1,6 +1,6 @@
 # Minecraft Java on Zink and Turnip
 
-These two experimental U patches affect direct indexed multi-draw calls in
+Patch 70 in base U and patch 71 in the optional multidraw set affect direct indexed multi-draw calls in
 Turnip. Mesa’s [Zink draw path](https://gitlab.freedesktop.org/mesa/mesa/-/blob/cad5ef5553b83009f6e5c805011b653bd72a46db/src/gallium/drivers/zink/zink_draw.cpp#L161)
 can submit multiple draws together or loop over individual draws. A launcher
 can bundle a different Zink revision. Check a Vulkan trace for
@@ -22,7 +22,7 @@ PATCH_SET="base multidraw" BUILD_VERSION=cad5ef5-multidrawU bash upstream_patche
 |---|---|---|---|
 | A | Previous U at Mesa `8d2f221` | Both unset | Old baseline |
 | B | Rebased U at Mesa `cad5ef5` | Both unset | Rebase and cleanup vs A |
-| C0 | Multi-draw U | Both unset | Experimental build overhead vs B |
+| C0 | Multi-draw U | Both unset | Patch 71 overhead vs B |
 | C1 | Multi-draw U | `TU_MULTIDRAW_INITIATOR=true` only | Compute the draw initiator once per batch vs C0 |
 | C2 | Multi-draw U | `TU_MULTIDRAW_FIXED_VS=true` only | Skip repeated VS cache checks for a shared vertex offset with no driver parameters vs C0 |
 | C3 | Multi-draw U | Both true | Combined effect vs C0 |
@@ -55,5 +55,5 @@ PATCH_SET="base multidraw" BUILD_VERSION=cad5ef5-multidrawU bash upstream_patche
   runs. Use fresh caches when changing compiler settings.
 
 The host test `bash .github/scripts/check-multidraw.sh turnip_workdir/mesa-upstream`
-expects a U checkout patched with `base` only. It compares the two loops
+expects a U checkout patched with `base` only. It compares both builds to the original loop
 with simulated command writes and a simplified VS cache. It requires g++.

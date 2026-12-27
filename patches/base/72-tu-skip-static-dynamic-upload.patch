@@ -1,0 +1,25 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -5035,10 +5035,19 @@
+       MAX2(descriptors_state->max_sets_bound,
+            info->firstSet + info->descriptorSetCount);
+ 
++   /* With no dynamic offsets, this bind cannot write dynamic_descriptors.
++    * Counting the dynamic sets before firstSet would trigger a fresh upload
++    * of their unchanged data on every subsequent static bind. Keep the last
++    * allocation at this bind point and still dirty the newly bound sets.
++    */
++   static const bool skip_static_upload =
++      debug_get_bool_option("TU_SKIP_STATIC_DYNAMIC_UPLOAD", true);
+    unsigned dynamic_offset_offset = 0;
+-   for (unsigned i = 0; i < info->firstSet; i++) {
+-      if (layout->set[i].layout)
+-         dynamic_offset_offset += layout->set[i].layout->dynamic_offset_size;
++   if (info->dynamicOffsetCount || !skip_static_upload) {
++      for (unsigned i = 0; i < info->firstSet; i++) {
++         if (layout->set[i].layout)
++            dynamic_offset_offset += layout->set[i].layout->dynamic_offset_size;
++      }
+    }
+ 
+    for (unsigned i = 0; i < info->descriptorSetCount; ++i) {

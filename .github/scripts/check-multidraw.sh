@@ -15,7 +15,11 @@ extract_loop() {
     echo 'template<int CHIP> void'
     sed -n '/^tu_CmdDrawMultiIndexedEXT(/,/^}$/p' "$src"
 }
+# Compare both current configurations with the loop before patch 70.
+extract_loop | sed 's/tu_CmdDrawMultiIndexedEXT/base_loop/' >> loops.h
+git apply -R "$root"/patches/base/70-tu-multidraw-initiator.patch
 extract_loop | sed 's/tu_CmdDrawMultiIndexedEXT/baseline/' >> loops.h
+cp "$mesa/$src" "$src"
 for patch in "$root"/patches/multidraw/*.patch; do
     git apply "$patch"
 done
