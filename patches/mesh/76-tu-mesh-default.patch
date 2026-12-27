@@ -1,0 +1,11 @@
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -207,7 +207,7 @@
+ {
+    return device->info->chip >= 7 &&
+           device->info->cs_shared_mem_size >= 32 * 1024 &&
+-          debug_get_bool_option("TU_MESH_EMULATION", false);
++          debug_get_bool_option("TU_MESH_EMULATION", true);
+ }
+
+ static uint32_t

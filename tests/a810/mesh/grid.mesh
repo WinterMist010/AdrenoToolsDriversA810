@@ -1,0 +1,18 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+layout(local_size_x=32) in;
+layout(triangles,max_vertices=32,max_primitives=16) out;
+#ifdef TASK
+struct Payload { uint id; }; taskPayloadSharedEXT Payload payload;
+#define GROUP payload.id
+#else
+#define GROUP gl_WorkGroupID.x
+#endif
+void main(){
+    SetMeshOutputsEXT(32,16);
+    uint i=gl_LocalInvocationIndex;
+    uint q=GROUP*8+i/4;
+    vec2 pos=vec2(q%32,q/32)+vec2(i%2,(i/2)%2);
+    gl_MeshVerticesEXT[i].gl_Position=vec4(pos/16.-1.,0,1);
+    if(i<16) gl_PrimitiveTriangleIndicesEXT[i]=uvec3((i/2)*4)+(i%2==0?uvec3(0,1,2):uvec3(2,1,3));
+}
