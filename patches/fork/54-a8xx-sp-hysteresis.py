@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
 # From: Vauzi-17
-"""A8XX: Initialize Shader Processor hysteresis thresholds in context preamble.
+"""Initialize PS/VS/CS hysteresis with the existing A8xx defaults.
 
-Qualcomm proprietary traces on Adreno 8xx GPUs show SP hysteresis registers
-configured during shader execution (SP_PS_HYSTERESIS=0x00000c00, SP_VS_HYSTERESIS=0x00000400,
-SP_CS_HYSTERESIS=0x00000400).
-
-Upstream Turnip only touched hysteresis inside tu_emit_rt_workaround(), which is
-disabled for A8xx (has_rt_workaround=False), leaving hysteresis at 0. This caused
-SP ALU clusters to aggressively power-gate between draw calls, adding wake-up
-latency in draw-heavy workloads like Switch emulation.
-
-Run from Mesa source root. Idempotent and safe to run multiple times.
-"""
+Patch 56 replaces these constants with per-device values."""
 import sys
 
 NAME = "54-a8xx-sp-hysteresis.py"

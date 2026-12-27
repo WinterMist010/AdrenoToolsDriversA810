@@ -1,16 +1,9 @@
 #!/usr/bin/env python3
 # From: Vauzi-17
-"""A8XX: Emit REG_A8XX_RB_RESOLVE_CR_CNTL=1 in preamble magic registers.
+"""Keep the trace-derived A8XX RB_RESOLVE_CR_CNTL=1 workaround provisionally.
 
-Qualcomm proprietary Vulkan traces on A8xx GPUs (including Adreno 810) emit
-RB_RESOLVE_CR_CNTL (0x8816) = 1 in 100% of command stream preambles (amble1)
-to initialize the hardware Color/Clear Resolve block.
-
-This register is defined in a6xx.xml for A8XX- but was omitted from
-a8xx_base_raw_magic_regs in freedreno_devices.py.
-
-Run from Mesa source root. Idempotent and safe to run multiple times.
-"""
+The inspected A810 HAL defaults the controlling bit to zero. App profiles
+can change it. The device profile library did not establish the active value."""
 import sys
 
 NAME = "52-a8xx-resolve-cr-cntl.py"

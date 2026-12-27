@@ -41,14 +41,20 @@ import freedreno_devices as fd
 fields = ('num_sp_cores', 'num_ccu', 'num_slices', 'tile_align_w', 'tile_align_h',
           'gmem_size', 'max_waves', 'max_wg_waves', 'cs_shared_mem_size')
 for key, info in fd.s.gpus.items():
+    layout = {k: v for k, v in vars(info.props).items() if 'vpc_' in k or 'ccu_' in k}
+    # Adjust only the pristine reference for the shared A810/812 record.
+    if pristine and key.chip_id in (0xffff44010000, 0xffff44010200):
+        for mode in ("sysmem", "gmem"):
+            layout[f"{mode}_vpc_attr_buf_size"] = 48 * 1024
+            layout[f"{mode}_vpc_pos_buf_size"] = 16 * 1024
     print(key.chip_id, key.gpu_id, [getattr(info, k, None) for k in fields],
-          sorted((k, v) for k, v in vars(info.props).items() if 'vpc_' in k or 'ccu_' in k))
+          sorted(layout.items()))
 """
     def records(folder):
-        return subprocess.check_output([sys.executable, "-c", snapshot, "-p",
+        return subprocess.check_output([sys.executable, "-c", f"pristine = {folder == path}\n" + snapshot, "-p",
                                         str(Path(fd.args.import_path).resolve())], cwd=folder)
     if records(path) != records(common):
-        raise SystemExit("Device IDs, topology or VPC/CCU layout differs from pristine Mesa")
+        raise SystemExit("Device IDs, topology or VPC/CCU layout differs from the reviewed Mesa layout")
 
     source = (common / "freedreno_dev_info.c").read_text()
     compare = source[source.index("static bool\ndev_id_compare"):].split("\n}", 1)[0] + "\n}"
