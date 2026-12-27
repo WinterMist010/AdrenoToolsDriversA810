@@ -43,15 +43,15 @@ jobs:
         PY_IDEMPOTENCY_CHECK: 1
       run: bash "./${{ matrix.builder }}"
 
-    - name: Compare indexed multi-draw loops and check experimental notes
+    - name: Check draw commands, descriptor updates, pipeline storage and release notes
       if: matrix.variant == 'upstream'
-      env:
-        VARIANT: upstream
-        PATCH_SET: base multidraw
-        CHECK_CATALOGUE: 1
       run: |
         bash .github/scripts/check-multidraw.sh turnip_workdir/mesa-upstream
-        bash .github/scripts/generate-release-notes.sh "$RUNNER_TEMP/multidraw.md"
+        bash .github/scripts/check-draw72.sh turnip_workdir/mesa-upstream
+        bash .github/scripts/check-descriptor73.sh turnip_workdir/mesa-upstream
+        bash .github/scripts/check-mesh.sh turnip_workdir/mesa-upstream
+        bash .github/scripts/check-prefetch.sh turnip_workdir/mesa-upstream
+        bash .github/scripts/check-comparison.sh
 
     - name: Check generated device table
       run: |
@@ -61,7 +61,7 @@ jobs:
           --rnn src/freedreno/registers \
           --xml src/freedreno/registers/adreno/a6xx.xml py-defines > "$RUNNER_TEMP/a6xx.py"
         python3 src/freedreno/common/freedreno_devices.py -p "$RUNNER_TEMP" > "$RUNNER_TEMP/devices.h"
-        python3 "$GITHUB_WORKSPACE/.github/scripts/check-devices.py" "${{ matrix.variant }}" < "$RUNNER_TEMP/devices.h"
+        python3 "$GITHUB_WORKSPACE/.github/scripts/check-devices.py" "${{ matrix.variant }}" src/freedreno/vulkan/tu_cmd_buffer.cc < "$RUNNER_TEMP/devices.h"
 
         if [[ "${{ matrix.variant }}" == upstream ]]; then
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-a810.py" -p "$RUNNER_TEMP"
@@ -108,6 +108,19 @@ jobs:
     - name: Compile the rootless A810 probes
       if: matrix.variant == 'upstream'
       run: ANDROID_NDK_HOME="$PWD/turnip_workdir/android-ndk-r29" bash tests/a810/build.sh
+
+    - name: Verify indexed draw probe on software Vulkan
+      if: matrix.variant == 'upstream'
+      run: |
+        sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+        cc -std=c11 -O2 -Wall -Werror -Iturnip_workdir/mesa-upstream/include \
+          tests/a810/check.c -ldl -o turnip_workdir/a810-tests/check-host
+        cd turnip_workdir/a810-tests
+        icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+        test -f "${icds[0]}"
+        echo 'software graphics=1 compare=1 draw=1 power=default' > host.txt
+        VK_DRIVER_FILES="${icds[0]}" A810_DRAW=1 A810_COMPARE=1 ./check-host >> host.txt
+        python3 summarize.py host.txt > host.csv
 
     - name: Build fork (-N)
       if: matrix.variant == 'fork'

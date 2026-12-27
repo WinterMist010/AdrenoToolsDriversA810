@@ -22,7 +22,7 @@
 #                     nearest tag reachable from HEAD (git describe).
 #   ARTIFACTS         Optional space separated list of built .zip files; missing files fail generation.
 #   PATCH_SET         Space separated patch directories, defaults to base or fork.
-#   CHECK_CATALOGUE   Set to 1 to reject patches without descriptions.
+#   CHECK_CATALOGUE   Set to 1 to check descriptions in every patch directory.
 #   MESA_VERSION      Optional Mesa version string, e.g. 26.3.0.
 #   MESA_COMMIT       Optional Mesa source commit (short sha).
 #   VULKAN            Optional Vulkan version, e.g. 1.4.370. The builders
@@ -55,13 +55,13 @@ CHANGES_FILE="$repo_root/.github/release-notes/changes.md"
 # with no explanation. Values may span multiple lines.
 # ---------------------------------------------------------------------------
 declare -A DESC=(
-  ["0000-a8xx-device-config.patch"]="Inherit Mesa topology, GMEM layouts and KGSL wildcard IDs. Add A81x scratch padding and a UBWC hint, and disable concurrent binning by default on A8xx."
+  ["0000-a8xx-device-config.patch"]="Use 48/16/20 KiB A810/812 VPC buffers in both layouts. Keep Mesa topology, KGSL wildcard IDs, scratch padding and the A8xx concurrent binning workaround."
   ["0000-a8xx-tu-workarounds.patch"]="Keep the optional deck_emu identity and render-mode controls. Respect pipeline sample shading and fragment density maps."
   ["0006-tu-sample-shading-gate.patch"]="Experimental sample shading shortcut from Hugo223. Can ignore a requested minimum sample rate."
   ["0013-tu-Fix-bind-buffer-NULL-deref-and-perf-query-leak.patch"]="Guard buffer address reporting and release derived performance counters (whitebelyash/mesa-unified#12)."
   ["0016-freedreno-Reject-A8XX-cache-layouts-that-do-not-fit-GMEM.patch"]="Validate both sysmem and GMEM reservations against the top-level A8XX GMEM capacity."
   ["0018-tu-keep-pvtmem-on-allocation-failure.patch"]="Preserve the previous private-memory buffer and its sizes if growth fails."
-  ["0019-tu-make-mesh-emulation-opt-in.patch"]="Expose bounded mesh emulation only with TU_MESH_EMULATION=true. Its chunk limits are below Vulkan requirements."
+  ["0019-tu-make-mesh-emulation-opt-in.patch"]="Require \`TU_MESH_EMULATION=true\` in standard U. Patch 76 changes this default. Its chunk limits are below Vulkan requirements."
   ["0020-tu-a81x-skip-empty-resolves.patch"]="Skip sysmem resolve and unresolve cache work when every slot is unused on A810/812. Set \`TU_SYSMEM_SKIP_EMPTY_RESOLVES=false\` for the original waits."
   ["0021-tu-account-separate-stencil.patch"]="Count separate depth/stencil transfers, actual resolve pairs and large render areas in the bandwidth model. Reset stale attachment costs."
   ["0022-tu-autotune-metric-storage.patch"]="Allocate per-tile timestamps only when requested. Drop inactive metrics, failed allocations and zero-duration timing samples."
@@ -69,9 +69,12 @@ declare -A DESC=(
   ["0024-tu-a81x-profile-dx.patch"]="Opt into measured render-mode selection for A810/812 DXVK and vkd3d with \`TU_A81X_PROFILE_DX=true\`. Preserve engine defaults unless enabled."
   ["0025-tu-switchable-kgsl-power.patch"]="Make the V4U KGSL maximum power request available via \`TU_KGSL_MAX_POWER=true\`. Off by default in base. May increase heat and battery use."
   ["0068-tu-a81x-private-memory-padding.patch"]="Keep a second scratch stride on A810/812 without changing Mesa’s SP count."
-  ["a81x-shared.patch"]="Experiment with 64 KiB compute shared memory on the A810/812 entry only."
+  ["a81x-shared.patch"]="Raise the A810/812 compute shared-memory limit to 64 KiB for testing. Earlier 64 KiB builds returned incorrect results at 48 KiB on A810."
   ["a81x-waves.patch"]="Experiment with 32 resident waves while retaining the 16-wave workgroup ceiling."
   ["a810-alt-tiling.py"]="Use the former A810/812 64x32 tile alignment for comparison."
+  ["0001-a81x-shared-memory.patch"]="Limit A810/812 compute shared memory to 32 KiB. The previous fork returned incorrect data at 48 KiB on A810."
+  ["0002-a81x-device-layout.patch"]="Use one CCU, 32×16 alignment, gen1 CCU caches and 48/16/20 KiB VPC buffers on A810/812."
+  ["0003-a81x-private-memory-padding.patch"]="Preserve two A810/812 scratch strides independently of the corrected CCU count."
   ["0000-a722-remove-shadowed-entry.patch"]="Remove the duplicate A722 mappings. Keep the fork’s existing first-match FD722 configuration with sysmem rendering."
   # --- patches/base - applied to upstream Mesa by upstream_patches.sh ------
   ["0001-tu-Emulate-VK_EXT_mesh_shader-with-compute.patch"]="Emulate \`VK_EXT_mesh_shader\` with compute shaders - runs titles that require mesh shaders on hardware without native support (mesh series)"
@@ -91,10 +94,10 @@ declare -A DESC=(
   ["0015-tu-Avoid-emitting-the-MSAA-registers-twice.patch"]="tu: don't emit the six MSAA registers twice for the same draw when the line-mode MSAA disable state changed (whitebelyash/mesa-unified#12)"
   ["0017-ir3-Broadcast-subgroup-shuffles-with-a-uniform-index.patch"]="ir3: lower a uniform \`subgroupShuffle\` index to a broadcast and serve equal source indices together instead of looping over every relative offset; with half-wave subgroups that loop ran ~32 iterations per shuffle. Opt-in until tested: \`TU_IR3_SHUFFLE_BROADCAST=1\` (Droid-Deck/Drivers)"
   ["51-fd810-vsc0d08.py"]="emit \`VSC_UNKNOWN_0D08\` from the per-GPU \`vsc_unknown_0d08\` property (default 0, setting 1 can break GMEM on A810). Runs after the A8XX config patches (WinterMist010)"
-  ["52-a8xx-resolve-cr-cntl.py"]="emit \`REG_A8XX_RB_RESOLVE_CR_CNTL=1\` in the context preamble, matching proprietary A8XX blob captures (initialises the color/clear resolve block) (Vauzi-17)"
-  ["54-a8xx-sp-hysteresis.py"]="initialise the Shader-Processor hysteresis thresholds. Stops SP ALU clusters power-gating between draws, cutting wake-up latency in draw-heavy workloads (Vauzi-17)"
-  ["55-a8xx-sp-hysteresis-gs-hs-ds.py"]="complete the A8XX Shader-Processor hysteresis set by initialising SP_HS/SP_DS/SP_GS_HYSTERESIS (54 only covered PS/VS/CS). Keeps tessellation/geometry ALU clusters warm, same latency win as 54 for tess/GS-heavy titles"
-  ["56-a8xx-sp-hysteresis-tune.py"]="make the SP hysteresis thresholds per-GPU props and tune A810 to the blob-observed upper range (PS 0x3000, others 0x1000). Other A8xx parts keep the driver defaults"
+  ["52-a8xx-resolve-cr-cntl.py"]="Keep RB_RESOLVE_CR_CNTL=1 provisionally. The A810 HAL defaults bit 0 to zero and permits profile overrides."
+  ["54-a8xx-sp-hysteresis.py"]="Initialize A8xx PS, VS and CS hysteresis in the context preamble (Vauzi-17)."
+  ["55-a8xx-sp-hysteresis-gs-hs-ds.py"]="Extend preamble initialization to HS, DS and GS."
+  ["56-a8xx-sp-hysteresis-tune.py"]="Write all six hysteresis values directly. A810/812 default to zero from the A810 preamble. Other A8xx defaults stay unchanged."
   ["57-tu-sysmem-wfi-relax.py"]="on A8XX, use CP_WAIT_FOR_ME instead of a full WFI on the sysmem subpass-slice wait, so the CP does not drain the shader cores on every subpass (\`TU_SYSMEM_RELAX_WFI=false\` restores WFI) (Vauzi-17)"
   ["58-tu-lrz-preserve-fs-sideeffects.py"]="opt-in LRZ heuristic - temporarily disable LRZ for a single FS-depth-write draw instead of invalidating it for the whole pass. Off by default (\`TU_LRZ_PRESERVE_FS_SIDEEFFECTS=true\` enables it) (Vauzi-17)"
   ["59-tu-draw-state-skip-identical.py"]="skip re-emitting a dynamic draw state (and its CP_SET_DRAW_STATE) when the emitted words are byte-identical to the active one. Cuts CP/packet churn in draw-call-heavy workloads (\`TU_DRAW_STATE_SKIP_IDENTICAL\`) (Vauzi-17)"
@@ -109,14 +112,38 @@ declare -A DESC=(
   ["69-tu-vb-skip-identical.py"]="Reuse unchanged vertex-buffer bindings while updating dynamic strides. Set \`TU_VB_SKIP_IDENTICAL=false\` to record every bind."
   ["add_ubwc_swapchain_usage.py"]="request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
 
-  # --- opt-in U experiments, after base ---
+  # --- standard U draw and descriptor changes ---
   ["70-tu-multidraw-initiator.patch"]="Reuse the indexed multi-draw initiator word within a batch (\`TU_MULTIDRAW_INITIATOR=true\`, off by default)."
+  ["72-tu-skip-static-dynamic-upload.patch"]="Reuse the dynamic descriptor allocation on static-only binds. Restore the old upload behavior with \`TU_SKIP_STATIC_DYNAMIC_UPLOAD=false\`."
+  ["73-tu-a8xx-ssbo-templates.patch"]="Reuse fixed fields in native A8xx storage buffer descriptors. Set \`TU_SSBO_TEMPLATES=false\` for generic encoding."
+  ["74-tu-trim-prefetch-storage.patch"]="Skip unused descriptor prefetch reservations on A7xx and A8xx, including the entire compute pipeline command stream allocation."
+  ["75-tu-skip-empty-prefetch-group.patch"]="Skip redundant empty descriptor prefetch groups on incremental A7xx and A8xx draws. Keep full restores and bindless invalidation."
+  # --- mesh U additions ---
+  ["76-tu-mesh-default.patch"]="Enable experimental mesh emulation in this variant. Set \`TU_MESH_EMULATION=false\` to hide it. Dispatch limits remain below Vulkan requirements."
+  ["77-tu-mesh-blocks.patch"]="Skip inactive blocks of 16 chunks on indirect and task-generated mesh launches. Restore individual checks with \`TU_MESH_BLOCKS=false\`."
+  ["78-tu-mesh-scan.patch"]="Compute 128 chunk offsets in seven parallel rounds for indirect and task-generated mesh launches. Use \`TU_MESH_PARALLEL_SCAN=false\` for serial setup."
+  ["79-tu-mesh-live-indices.patch"]="Keep live non-indexed mesh indices in place and bound vertex fetches in the generated vertex shader."
+  # --- multidraw U addition ---
   ["71-tu-multidraw-fixed-vs.patch"]="Skip repeated vertex parameter checks with a shared vertex offset and no VS driver constants (\`TU_MULTIDRAW_FIXED_VS=true\`, off by default)."
 
-  # --- patches/optional - never applied by the release builders ------------
+  # --- patches/optional - excluded from default builds ------------
   ["0012-tu-kgsl-Cache-retired-A8XX-IB-storage.patch"]="tu/kgsl: reuse retired A8XX command-stream (IB) storage instead of unbinding/freeing it on every drop. Other A8XX trees dropped this after it broke the Linux driver on some A840 devices; keep it off until device-tested. (maxjivi05)"
 
 )
+
+# Audit every set without adding unselected patches to the release body.
+if [[ "${CHECK_CATALOGUE:-0}" == 1 ]]; then
+  missing=0
+  for file in "$repo_root"/patches/*/*.{patch,diff,py}; do
+    [[ -f "$file" ]] || continue
+    name="${file##*/}"
+    if [[ -z "${DESC[$name]:-}" ]]; then
+      echo "Missing patch description for ${file#"$repo_root"/}" >&2
+      missing=1
+    fi
+  done
+  if ((missing)); then exit 1; fi
+fi
 
 # Match the builder's extension groups and bytewise order.
 list_patches() {
@@ -127,7 +154,6 @@ list_patches() {
     desc="${DESC[$name]:-}"
     if [[ -z "$desc" ]]; then
       echo "Missing patch description for $name" >&2
-      if [[ "${CHECK_CATALOGUE:-0}" == 1 ]]; then return 1; fi
       desc="${name%.*}"
       desc="${desc//-/ }"
     fi
@@ -174,7 +200,25 @@ if [[ "$VARIANT" == upstream && "$PATCH_SET" == pristine ]]; then
 elif [[ "$VARIANT" == upstream && "$PATCH_SET" == upstream ]]; then
     CHANGES="Standalone Mesa fixes and layout validation only."
 elif [[ "$VARIANT" == upstream && -z "${CHANGES//[[:space:]]/}" ]]; then
-    CHANGES="$(cat "$repo_root/.github/release-notes/upstream.md")"
+    if [[ "$PATCH_SET" == base ]]; then
+        CHANGES="$(cat "$repo_root/.github/release-notes/upstream.md")"
+    else
+        CHANGES="Experimental patch selection: \`$PATCH_SET\`."
+        for dir in $PATCH_SET; do
+            case "$dir" in
+                power) note='Requests KGSL maximum power by default. Set `TU_KGSL_MAX_POWER=false` to disable. Monitor heat and battery use.' ;;
+                relaxed) note='Relaxes A8xx sysmem waits. Set `TU_SYSMEM_RELAX_WFI=false` for full waits.' ;;
+                sample-gate) note='May ignore requested sample shading and change MSAA results.' ;;
+                shared) note='Raises A810/812 compute shared memory to 64 KiB. Earlier builds with this limit failed the 48 KiB test on A810.' ;;
+                waves) note='Models 32 resident waves on A810/812.' ;;
+                optional) note='Uses 64×32 A810/812 tile alignment and experimental A8xx IB caching.' ;;
+                mesh) note='Enables experimental mesh emulation with reduced dispatch limits. Set `TU_MESH_EMULATION=false` to disable.' ;;
+                multidraw) note='Adds the fixed vertex offset experiment. Set `TU_MULTIDRAW_FIXED_VS=true` to enable.' ;;
+                *) continue ;;
+            esac
+            CHANGES+=$'\n'"- $note"
+        done
+    fi
 fi
 
 REPO_SHA="$(git -C "$repo_root" rev-parse --short HEAD 2>/dev/null || echo unknown)"

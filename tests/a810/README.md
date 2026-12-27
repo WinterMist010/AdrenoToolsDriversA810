@@ -1,6 +1,6 @@
 # Rootless Adreno 810 comparison
 
-Start with the system driver and **C**. No root, system driver replacement or APK installation is needed. Use an Android arm64 phone with Vulkan 1.3, a Bash host with adb, unzip and sha256sum, and an authorized USB debugging connection. Close other GPU-heavy apps and save your work before experimental runs. Stop if the screen freezes, the GPU resets or the phone gets hot.
+Start with the system driver and the updated **U**. Published V4U returned incorrect shared data at 48 KiB on A810. Use comparison mode for V4U. No root, system driver replacement or APK installation is needed. Use an Android arm64 phone with Vulkan 1.3, a Bash host with adb, unzip and sha256sum, and an authorized USB debugging connection. Close other GPU-heavy apps and save your work before experimental runs. Stop if the screen freezes, the GPU resets or the phone gets hot.
 
 ## Compute probe
 
@@ -8,10 +8,11 @@ In the unpacked kit directory run these commands. Leave each driver ZIP intact.
 
 ```bash
 sha256sum -c SHA256SUMS
+unset TU_KGSL_MAX_POWER
 adb devices
 bash run.sh
-bash run.sh Turnip-A81X-V4c23dec-controlU.zip
-bash run.sh Turnip-A81X-V4c23dec-bandwidthU.zip
+A810_COMPARE=1 bash run.sh Turnip-A81X-V4U.zip
+bash run.sh Turnip-A81X-Vmerge-auditU.zip
 ```
 
 The script uses a temporary directory under /data/local/tmp. It runs one shell process per driver and removes its files afterward. Each run writes a timestamped text log beside the script. Review filtered logcat lines before sharing because other apps may appear. The no-argument run uses the system Vulkan loader. The ZIP run opens the Android HAL directly and never silently falls back to stock. A missing library, blocked KGSL access or HAL initialization error means the probe could not test that driver. Use an AdrenoTools-enabled app for rendering tests in that case.
@@ -24,9 +25,11 @@ Use the same kit to test rendering before the compute cases. This requires a que
 supports graphics and compute, plus the dynamic rendering feature.
 
 ```bash
+unset TU_KGSL_MAX_POWER
 A810_GRAPHICS=1 bash run.sh
-A810_GRAPHICS=1 bash run.sh Turnip-A81X-V4c23dec-controlU.zip
-A810_GRAPHICS=1 bash run.sh Turnip-A81X-V4c23dec-bandwidthU.zip
+A810_GRAPHICS=1 A810_COMPARE=1 bash run.sh Turnip-A81X-V4U.zip
+A810_GRAPHICS=1 bash run.sh Turnip-A81X-Vmerge-auditU.zip
+A810_GRAPHICS=1 TU_KGSL_MAX_POWER=true bash run.sh Turnip-A81X-Vmerge-auditU.zip
 ```
 
 Six passes clear a 64×64 RGBA8 image to alternating colors. Slot zero is always unused.
@@ -35,7 +38,96 @@ Each pass copies the result back after a Vulkan barrier and checks every pixel.
 These zero-draw cases exercise the normal small-pass sysmem path on Turnip. They
 check correctness only. Use the game comparison below for performance.
 
-## Builds
+## Indexed draws and descriptor updates
+
+Rebuild the kit with `bash tests/a810/build.sh` and run from its output directory.
+The optional `A810_DRAW=1` enables the graphics checks and adds 1,024 indexed
+quad draws in one pass. The probe binds a dynamic uniform buffer in set 0 once,
+then switches the storage buffer in set 1 for each draw. Each quad covers a
+distinct 2×2 cell. Both the tint and checkerboard change between submissions.
+Every submission must match all 4,096 expected pixels, including warm-ups.
+
+Use a clean log directory. Replace `candidate.zip` with the U build under test.
+Keep power settings and temperatures comparable and rotate the order over
+several rounds. The script records explicit overrides in the log and filename.
+
+```bash
+unset TU_KGSL_MAX_POWER TU_DEBUG TU_SKIP_STATIC_DYNAMIC_UPLOAD TU_SSBO_TEMPLATES
+export A810_DRAW=1 A810_COMPARE=1
+bash run.sh
+bash run.sh Turnip-A81X-Vmerge-auditU.zip
+bash run.sh candidate.zip
+TU_SKIP_STATIC_DYNAMIC_UPLOAD=false bash run.sh candidate.zip
+TU_SSBO_TEMPLATES=false bash run.sh candidate.zip
+python3 summarize.py *.txt > draws.csv
+unset A810_DRAW A810_COMPARE
+```
+
+The three draw timings are separate wall-clock intervals per batch.
+
+| CSV case | Included work |
+|---|---|
+| `draw=update1024` | 1,024 individual `vkUpdateDescriptorSets` calls with one SSBO each |
+| `draw=record1024` | Begin through end of command recording, including binds, draws, barriers and copy commands |
+| `draw=submit1024` | Queue submission through idle, including executing the readback copy |
+
+Pipeline creation, descriptor allocation, command pool reset and pixel checks
+are outside these timers. The short updates and recording phases can be noisy.
+Use the same ZIP with one switch changed to assess each optimization. This
+synthetic workload focuses on binding overhead and cannot predict game FPS.
+
+## Short timing comparison
+
+Use a fresh directory for each session. For the three configurations below, rotate
+the order on subsequent rounds. Record battery temperature and thermal status
+before each run. Stop if throttling starts or any output fails verification.
+
+```bash
+unset TU_KGSL_MAX_POWER TU_DEBUG
+export A810_COMPARE=1 A810_GRAPHICS=1
+bash run.sh Turnip-A81X-V4U.zip
+bash run.sh Turnip-A81X-Vmerge-auditU.zip
+TU_KGSL_MAX_POWER=true bash run.sh Turnip-A81X-Vmerge-auditU.zip
+python3 summarize.py Turnip-*.txt > results.csv
+unset A810_COMPARE A810_GRAPHICS
+```
+
+Comparison mode caps cases at 32 KiB even if a driver advertises more. It validates
+ten warm-ups and 100 timed submissions per supported case. Each time covers host
+submit through queue idle, including image copy for graphics. The CSV reports
+median and nearest-rank p95 and p99 in milliseconds. Only pass comparison logs to
+the script. Keep ordinary five-submit correctness logs in a separate directory.
+
+## Merge comparison
+
+Use the [published V4U ZIP](https://github.com/WinterMist010/AdrenoToolsDriversA810/releases/tag/tu_v4U)
+from builder `0d6ee01` (Mesa `8d2f221`). Its SHA-256 is
+`abb18e50eff537f370e8f789a9b1b4f4e260ca5722086915e8feb98144221ef4`.
+The reviewed candidate is `b8eba37` (Mesa `cad5ef5`, 44 patches). The updated
+`merge-auditU` build adds patch 70, off by default. Record the exact ZIP hash
+for each build. Run the matrix for each candidate separately.
+
+| Run | Driver | Power setting |
+|---|---|---|
+| 1 | Published V4U | Shipping default, requests maximum power |
+| 2 | Candidate | Shipping default, normal governor |
+| 3 | Same candidate ZIP | `TU_KGSL_MAX_POWER=true` |
+
+Unset overrides before each row. The kit forwards the graphics and comparison flags, explicit power setting and optional `TU_DEBUG=startup` diagnostics. A logged request does not establish kernel acceptance.
+For apps, set variables in the launcher and restart. Check `TU_DEBUG=startup`
+separately for acceptance or fallback. Compare 2 and 3 to isolate the request.
+Compare 1 and 3 for remaining differences, including GMEM capacity and waits.
+
+Use a compute workload, native Vulkan with 4× MSAA or multiple subpasses and
+a DXVK or vkd3d replay. Alternate order for at least three warmed 60-second
+runs per row with matching firmware, settings and starting temperatures.
+Record median, p95 and p99 frame times, compute times, feature skips, images
+and GPU faults. Investigate repeatable slowdowns beyond run-to-run variation.
+Block promotion for wrong pixels, resets, hangs or unexplained feature loss.
+Report A812 separately and smoke-test A829 for cache layout regressions.
+Return to the published ZIP to roll back.
+
+## Historical builds
 
 All use Mesa cad5ef5553b, Android arm64, NDK r29 and the builder’s API 35 compiler wrapper. The ZIP metadata follows the existing AdrenoTools schema.
 
@@ -63,6 +155,8 @@ Use the same AdrenoTools-capable app, renderer, content, camera position, resolu
 5. Repeat stable workloads three times after warm-up with similar starting temperatures. Compare median and p95 frame times, image correctness and resets. Treat wrong pixels, timeouts, failed submits or GPU faults as failures even when average FPS improves. Revert to the previous working ZIP using the app’s driver manager.
 
 ## Bandwidth comparison
+
+This historical C versus U comparison isolates the bandwidth series. Both use normal power management.
 
 Start with a reproducible DXVK scene and a vkd3d-proton scene. Repeat on native Vulkan
 and a Switch emulator as regression checks. Record phone model, verified memory type or
@@ -101,31 +195,42 @@ and select C to roll back the complete stack.
 
 ## Rebuild from this repository
 
+Use a fresh clone with the review history. Keep historical builds in detached
+worktrees so the ZIP labels match the source. The local V4U rebuild is a
+reproduction check. Use the published ZIP for run 1.
+
 ```bash
-# Run in a fresh clone with the control revision available.
-git worktree add --detach ../a810-control 4c23dec
-(cd ../a810-control && BUILD_VERSION=4c23dec-controlU bash upstream_patches.sh)
-BUILD_VERSION=4c23dec-bandwidthU bash upstream_patches.sh
-bash tests/a810/build.sh turnip_workdir/mesa-upstream
-A810_GRAPHICS=1 bash turnip_workdir/a810-tests/run.sh /tmp/Turnip-A81X-V4c23dec-controlU.zip
-A810_GRAPHICS=1 bash turnip_workdir/a810-tests/run.sh /tmp/Turnip-A81X-V4c23dec-bandwidthU.zip
+set -e
+unset MESA_REF PATCH_SET PATCH_ONLY ALLOW_FUZZY
+git worktree add --detach ../a810-v4u 0d6ee01
+git worktree add --detach ../a810-reviewed b8eba37
+(cd ../a810-v4u && BUILD_VERSION=0d6ee01-rebuildU bash upstream_patches.sh)
+(cd ../a810-reviewed && BUILD_VERSION=review-b8eba37U bash upstream_patches.sh)
+BUILD_VERSION=merge-auditU bash upstream_patches.sh
+bash tests/a810/build.sh
+cd turnip_workdir/a810-tests
+curl -fLO https://github.com/WinterMist010/AdrenoToolsDriversA810/releases/download/tu_v4U/Turnip-A81X-V4U.zip
+echo 'abb18e50eff537f370e8f789a9b1b4f4e260ca5722086915e8feb98144221ef4  Turnip-A81X-V4U.zip' | sha256sum -c -
+cp /tmp/Turnip-A81X-V{review-b8eba37,merge-audit}U.zip .
+sha256sum check check.spv draw.vert.spv draw.frag.spv run.sh summarize.py Turnip-A81X-V*.zip > SHA256SUMS
 ```
 
-The build script uses glslangValidator, spirv-val, the Mesa Android stub headers and ANDROID_NDK_HOME or turnip_workdir/android-ndk-r29. For a host smoke test, compile check.c with a C11 compiler and -ldl, then run beside check.spv using a Vulkan 1.3 software ICD. Host results validate the harness only.
+For the historical bandwidth pair, run from the repository root with the same clean environment.
+
+```bash
+git worktree add --detach ../a810-control 4c23dec
+git worktree add --detach ../a810-bandwidth bedf359
+(cd ../a810-control && BUILD_VERSION=4c23dec-controlU bash upstream_patches.sh)
+(cd ../a810-bandwidth && BUILD_VERSION=bedf359-bandwidthU bash upstream_patches.sh)
+```
+
+The build script uses glslangValidator, spirv-val, the Mesa Android stub headers and ANDROID_NDK_HOME or turnip_workdir/android-ndk-r29. For a host smoke test, compile check.c with a C11 compiler and -ldl, then run beside the compiled SPIR-V files using a Vulkan 1.3 software ICD. Host results validate the harness only.
 
 ## DriverLab and V4U
 
-Import the **clock-testU** ZIP. Use it for both sides with identical settings except
-`TU_KGSL_MAX_POWER=false` on A and `TU_KGSL_MAX_POWER=true` on B. If the app requires
-separate drivers, use the previous bandwidthU ZIP on A and clock-testU on B.
-Restart the test process between settings. Keep the same resolution, duration, power mode
-and starting temperature. Reverse A/B order and repeat at least three times. Stop if hot.
-
-Record scene names, median wall time, GPU time where available, and image differences.
-Compare B to the published V4U separately. If B recovers the gap consistently, the
-power request is implicated. Check `TU_DEBUG=startup` for kernel acceptance or fallback
-in a separate run. If only graphics lags, compare `TU_DEBUG=sysmem` on both drivers.
-This control cannot diagnose compute-only slowdowns. Leave DX profiling off.
+Use the merge matrix above. If the launcher cannot set environment variables, compare the same revision built as `base` and `base power` for rows 2 and 3. If only graphics lags, compare `TU_DEBUG=sysmem`
+on both drivers. This control cannot diagnose compute-only slowdowns.
+Leave DX profiling off.
 
 **4U-BW** is a historical comparison with V4U's original Mesa and patches plus 0020–0024
 and revised 63. It retains V4U's power request, relaxed waits, sample shading shortcuts

@@ -3,7 +3,7 @@
 static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkDevice dev,
                             VkQueue queue, VkCommandPool pool, VkCommandBuffer cmd,
                             const VkPhysicalDeviceMemoryProperties *memory,
-                            VkBuffer output, void *mapped, int msaa)
+                            VkBuffer output, void *mapped, int msaa, int compare, int draw)
 {
     LOAD(CreateImage); LOAD(GetImageMemoryRequirements); LOAD(AllocateMemory);
     LOAD(BindImageMemory); LOAD(CreateImageView); LOAD(BeginCommandBuffer);
@@ -40,7 +40,9 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
         VK(CreateImageView(dev, &view, NULL, &views[i]));
     }
 
-    for (int run = 0; run < 6; ++run) {
+    // Alternate empty and real resolves when available. Warm up each path ten times.
+    const int paths = msaa ? 2 : 1;
+    for (int run = 0; run < (compare ? 110 * paths : 6); ++run) {
         const int resolve = msaa && (run & 1);
         VkCommandBufferBeginInfo begin = {INIT(COMMAND_BUFFER_BEGIN_INFO)};
         VK(BeginCommandBuffer(cmd, &begin));
@@ -84,8 +86,10 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
         VK(EndCommandBuffer(cmd));
         VkSubmitInfo submit = {INIT(SUBMIT_INFO), .commandBufferCount=1, .pCommandBuffers=&cmd};
         memset(mapped, 0, bytes);
+        double start = now();
         VK(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         VK(QueueWaitIdle(queue));
+        double elapsed = now() - start;
         const uint32_t expected = 0xff000000u | (0xffu << (8 * (run % 3)));
         for (unsigned i = 0; i < count; ++i) {
             uint32_t value = ((uint32_t *)mapped)[i];
@@ -94,9 +98,14 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
                 exit(1);
             }
         }
-        printf("dynamic rendering %s color=%08x PASS\n", resolve ? "4x resolve" : "empty", expected);
+        if (compare && run >= 10 * paths)
+            printf("resolve=%d %.3fms PASS\n", resolve, elapsed);
+        else if (!compare)
+            printf("dynamic rendering %s color=%08x PASS\n", resolve ? "4x resolve" : "empty", expected);
         VK(ResetCommandPool(dev, pool, 0));
     }
+    if (draw)
+        check_draws(get, instance, dev, queue, pool, cmd, output, mapped, images[0], views[0], compare);
     for (int i = 0; i <= msaa; ++i) {
         DestroyImageView(dev, views[i], NULL);
         DestroyImage(dev, images[i], NULL);

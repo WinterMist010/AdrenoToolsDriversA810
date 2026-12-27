@@ -1,8 +1,7 @@
 # patches/optional
 
-Opt-in patches that are **not** applied by `turnip_builder_new.sh` or
-`upstream_patches.sh`. They are here so they can be tested
-without changing the default release builds.
+Both builders exclude this directory by default. Selecting `base optional`
+applies both patches, including experimental IB caching.
 
 To enable one, copy it into the relevant applied directory (usually
 `patches/base/` for `-U` or `patches/fork/` for `-N`) before building:
@@ -26,12 +25,13 @@ Append **one** set after base, for example
 
 | Set | Comparison |
 |---|---|
-| `shared` | 64 KiB compute shared memory on A810/812 only, replacing the broad whitebelyash dcbb41b2 override. |
+| `shared` | 64 KiB compute shared memory on A810/812 only. Earlier builds with this limit [failed at 48 KiB on A810](../../tests/a810/RESULTS.md). |
 | `waves` | 32 resident waves and 16 waves per workgroup on A810/812. |
 | `relaxed` | 57 and 65 relax subpass and resolve waits. TU_SYSMEM_RELAX_WFI=false restores full waits in this build. |
 | `power` | Request KGSL PWR_MAX for draw contexts. Monitor heat. |
 | `sample-gate` | 0006 ignores some pipeline sample shading requests. This may produce incorrect MSAA results. |
-| `multidraw` | [Indexed multi-draw experiments](../multidraw/README.md), both switches initially off. |
+| `mesh` | [Mesh emulation](../mesh/README.md) enabled by default with patches 76–79. Dispatch limits remain below Vulkan requirements. |
+| `multidraw` | [Indexed multi-draw experiments](../multidraw/README.md), adds patch 71 to base’s patch 70. Both switches default to off. |
 
 The shared and waves diffs use overlapping context. Run them separately.
 For tiling, copy only the tiling script as above in a temporary builder copy.

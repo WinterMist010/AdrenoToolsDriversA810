@@ -17,14 +17,29 @@
 #define INIT(type) .sType = VK_STRUCTURE_TYPE_##type
 enum { groups = 64, count = groups * 64, bytes = count * 4 };
 
-#include "render.h"
-
 static double now(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
+
+static VkShaderModule load_shader(PFN_vkCreateShaderModule CreateShaderModule, VkDevice dev, const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    REQUIRE(file);
+    uint32_t code[16384];
+    size_t length = fread(code, 1, sizeof(code), file);
+    REQUIRE(feof(file) && length && length % 4 == 0);
+    fclose(file);
+    VkShaderModuleCreateInfo mi = {INIT(SHADER_MODULE_CREATE_INFO), .codeSize=length, .pCode=code};
+    VkShaderModule module;
+    VK(CreateShaderModule(dev, &mi, NULL, &module));
+    return module;
+}
+
+#include "draw.h"
+#include "render.h"
 
 int main(int argc, char **argv)
 {
@@ -79,7 +94,9 @@ int main(int argc, char **argv)
     REQUIRE(sub.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT);
     REQUIRE(sub.supportedOperations & VK_SUBGROUP_FEATURE_SHUFFLE_BIT);
     VkPhysicalDeviceSubgroupSizeControlFeatures control = {INIT(PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)};
-    const int graphics = getenv("A810_GRAPHICS") && !strcmp(getenv("A810_GRAPHICS"), "1");
+    const int compare = getenv("A810_COMPARE") && !strcmp(getenv("A810_COMPARE"), "1");
+    const int draw = getenv("A810_DRAW") && !strcmp(getenv("A810_DRAW"), "1");
+    const int graphics = draw || (getenv("A810_GRAPHICS") && !strcmp(getenv("A810_GRAPHICS"), "1"));
     VkPhysicalDeviceDynamicRenderingFeatures dynamic = {INIT(PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)};
     if (graphics) control.pNext = &dynamic;
     VkPhysicalDeviceFeatures2 features = {INIT(PHYSICAL_DEVICE_FEATURES_2), .pNext=&control};
@@ -115,6 +132,10 @@ int main(int argc, char **argv)
     GetDeviceQueue(dev, family, 0, &queue);
     VkBufferCreateInfo bi = {INIT(BUFFER_CREATE_INFO), .size=bytes, .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     if (graphics) bi.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (draw) {
+        bi.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+        bi.size += draw_bytes;
+    }
     VkBuffer buf;
     VK(CreateBuffer(dev, &bi, NULL, &buf));
     VkMemoryRequirements req;
@@ -131,7 +152,7 @@ int main(int argc, char **argv)
     VK(AllocateMemory(dev, &ai, NULL, &alloc));
     VK(BindBufferMemory(dev, buf, alloc, 0));
     void *mapped;
-    VK(MapMemory(dev, alloc, 0, bytes, 0, &mapped));
+    VK(MapMemory(dev, alloc, 0, bi.size, 0, &mapped));
     VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo li = {INIT(DESCRIPTOR_SET_LAYOUT_CREATE_INFO), .bindingCount=1, .pBindings=&binding};
     VkDescriptorSetLayout sets;
@@ -151,15 +172,7 @@ int main(int argc, char **argv)
     VkPipelineLayoutCreateInfo layoutInfo = {INIT(PIPELINE_LAYOUT_CREATE_INFO), .setLayoutCount=1, .pSetLayouts=&sets};
     VkPipelineLayout layout;
     VK(CreatePipelineLayout(dev, &layoutInfo, NULL, &layout));
-    FILE *file = fopen("check.spv", "rb");
-    REQUIRE(file);
-    uint32_t code[16384];
-    size_t length = fread(code, 1, sizeof(code), file);
-    REQUIRE(feof(file) && length && length % 4 == 0);
-    fclose(file);
-    VkShaderModuleCreateInfo mi = {INIT(SHADER_MODULE_CREATE_INFO), .codeSize=length, .pCode=code};
-    VkShaderModule module;
-    VK(CreateShaderModule(dev, &mi, NULL, &module));
+    VkShaderModule module = load_shader(CreateShaderModule, dev, "check.spv");
     VkCommandPoolCreateInfo poolInfo = {INIT(COMMAND_POOL_CREATE_INFO), .queueFamilyIndex=family};
     VkCommandPool commands;
     VK(CreateCommandPool(dev, &poolInfo, NULL, &commands));
@@ -173,13 +186,17 @@ int main(int argc, char **argv)
            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &format));
         int msaa = !!(format.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
         if (!msaa) puts("4x resolve SKIP unsupported format sample count");
-        check_rendering(get, instance, dev, queue, commands, cmd, &mem, buf, mapped, msaa);
+        check_rendering(get, instance, dev, queue, commands, cmd, &mem, buf, mapped, msaa, compare, draw);
     }
     const uint32_t cases[][3] = {{16,1,0}, {32,1,0}, {48,1,0}, {64,1,0}, {16,256,0}, {16,1,32}, {16,1,64}};
     unsigned passed = 0;
     for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
         uint32_t kb = cases[c][0], size = cases[c][2];
         printf("sharedKiB=%u privateWords=%u requested=%u ", kb, cases[c][1], size);
+        if (compare && kb > 32) {
+            puts("SKIP comparison capped at 32 KiB");
+            continue;
+        }
         if (kb*1024 > p->limits.maxComputeSharedMemorySize ||
             (size && (!control.subgroupSizeControl || size < sizes.minSubgroupSize ||
                       size > sizes.maxSubgroupSize || !(sizes.requiredSubgroupSizeStages & VK_SHADER_STAGE_COMPUTE_BIT)))) {
@@ -207,12 +224,12 @@ int main(int argc, char **argv)
                            0, 1, &barrier, 0, NULL, 0, NULL);
         VK(EndCommandBuffer(cmd));
         VkSubmitInfo submit = {INIT(SUBMIT_INFO), .commandBufferCount=1, .pCommandBuffers=&cmd};
-        for (int run = 0; run < 5; ++run) {
+        for (int run = compare ? -10 : 0; run < (compare ? 100 : 5); ++run) {
             memset(mapped, 0, bytes);
             double start = now();
             VK(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
             VK(QueueWaitIdle(queue));
-            printf("%.3fms ", now()-start);
+            if (run >= 0) printf("%.3fms ", now()-start);
             for (i = 0; i < count; ++i) {
                 uint32_t value = ((uint32_t *)mapped)[i];
                 if (value != 0x81000000u) {
