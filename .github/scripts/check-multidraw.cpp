@@ -48,6 +48,7 @@ void tu_cs_emit_draw_state(tu_cs *cs, unsigned group, unsigned params) {
    tu_cs_emit_pkt7(cs, group, params);
 }
 void trace_end_draw(unsigned *trace, tu_cs *) { ++*trace; }
+template<int CHIP>
 void tu6_emit_vs_params(VkCommandBuffer cmd, void *, unsigned id,
                          unsigned vertex, unsigned instance) {
    ++cmd->vs_calls;
