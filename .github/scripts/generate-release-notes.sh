@@ -110,7 +110,7 @@ declare -A DESC=(
   ["66-tu-desc-sets-skip-identical.py"]="skips re-emitting graphics descriptor-set state when the bound sets and load state are unchanged (\`TU_DESC_SETS_SKIP_IDENTICAL\`, default true)."
   ["perf-kgsl-pwr-constraint.py"]="Enable the V4U KGSL power request by default in this build. Set \`TU_KGSL_MAX_POWER=false\` for normal power management (Vauzi-17)."
   ["69-tu-vb-skip-identical.py"]="Reuse unchanged vertex-buffer bindings while updating dynamic strides. Set \`TU_VB_SKIP_IDENTICAL=false\` to record every bind."
-  ["add_ubwc_swapchain_usage.py"]="request UBWC-compressed swapchain buffers on Adreno - without UBWC, some upscalers/frame generators get no compressed source and the screen goes green then black (WinterMist010)"
+  ["add_ubwc_swapchain_usage.py"]="Request UBWC for eligible Adreno swapchain allocations. Skip explicit linear tiling and CPU access. Keep import requirements unchanged (WinterMist010)."
 
   # --- standard U draw and descriptor changes ---
   ["70-tu-multidraw-initiator.patch"]="Reuse the indexed multi-draw initiator word within a batch (\`TU_MULTIDRAW_INITIATOR=true\`, off by default)."
@@ -123,6 +123,19 @@ declare -A DESC=(
   ["77-tu-mesh-blocks.patch"]="Skip inactive blocks of 16 chunks on indirect and task-generated mesh launches. Restore individual checks with \`TU_MESH_BLOCKS=false\`."
   ["78-tu-mesh-scan.patch"]="Compute 128 chunk offsets in seven parallel rounds for indirect and task-generated mesh launches. Use \`TU_MESH_PARALLEL_SCAN=false\` for serial setup."
   ["79-tu-mesh-live-indices.patch"]="Keep live non-indexed mesh indices in place and bound vertex fetches in the generated vertex shader."
+  ["80-tu-a810-color-passes.patch"]="Tune large A810 RGBA8 color passes. Use GMEM for discarded 4× resolves and sysmem for low measured coverage at 1×. Set \`TU_A810_BANDWIDTH=false\` to disable."
+  ["81-tu-a810-dx-overdraw.patch"]="Track high overdraw in eligible A810 DXVK and vkd3d color passes before selecting GMEM."
+  ["82-tu-a810-blend-recovery.patch"]="Use three consecutive light blend results to leave GMEM sooner on A810. Requires 80–81. Set \`TU_A810_BLEND_RECOVERY=false\` to disable."
+  ["83-tu-preserve-indirect-vs-state.patch"]="Preserve the A750+/A8xx VS invalidation before replacing indirect draw parameters. Includes the local mesh call site. Mesa 7f2a03c1."
+  ["84-tu-lrz-input-attachments.patch"]="Disable LRZ writes when the fragment shader reads potentially written input attachments. Mesa cc358607."
+  ["85-ir3-check-ubo-range-end.patch"]="Reject overflowing UBO ranges before constant promotion. Mesa 3b9f4532."
+  ["86-tu-shader-failure-ownership.patch"]="Handle IR3 compile failures and release partially uploaded or cached shaders through their owners."
+  ["87-ir3-reject-oversized-pvtmem.patch"]="Reject shaders exceeding the per-fiber private-memory hardware limit. This is separate from compute shared memory. Mesa d0af0d6e."
+  ["88-fdl-wide-slice-layout.patch"]="Use 64-bit slice arithmetic for large images and UBWC metadata, including layout regressions. Mesa 504d7481."
+  ["89-tu-reserve-heap-before-bo.patch"]="Reserve heap space before BO allocation, reconcile KGSL padding and avoid a double release on lazy failure. Mesa 6bdce2d3."
+  ["90-tu-check-image-size.patch"]="Reject oversized images and explicit pitches, and propagate MSRTSS layout errors. Mesa a90d9204."
+  ["91-ir3-key-codegen-options.patch"]="Include the scheduler and subgroup shuffle switches in Turnip pipeline and IR3 disk cache keys. Warm-cache runs now honor each setting."
+  ["92-tu-graphics-cache-feedback.patch"]="Report application graphics pipeline cache hits only on complete hits. Skip reinserting and serializing shaders already found during a partial lookup."
   # --- multidraw U addition ---
   ["71-tu-multidraw-fixed-vs.patch"]="Skip repeated vertex parameter checks with a shared vertex offset and no VS driver constants (\`TU_MULTIDRAW_FIXED_VS=true\`, off by default)."
 
@@ -206,6 +219,8 @@ elif [[ "$VARIANT" == upstream && -z "${CHANGES//[[:space:]]/}" ]]; then
         CHANGES="Experimental patch selection: \`$PATCH_SET\`."
         for dir in $PATCH_SET; do
             case "$dir" in
+                bandwidth) note='Experimental A810 color pass selection. Set `TU_A810_BANDWIDTH=false` to restore the previous policy.' ;;
+                recovery) note='Experimental A810 native blend recovery after 80–81. Set `TU_A810_BLEND_RECOVERY=false` to keep the previous averaging policy.' ;;
                 power) note='Requests KGSL maximum power by default. Set `TU_KGSL_MAX_POWER=false` to disable. Monitor heat and battery use.' ;;
                 relaxed) note='Relaxes A8xx sysmem waits. Set `TU_SYSMEM_RELAX_WFI=false` for full waits.' ;;
                 sample-gate) note='May ignore requested sample shading and change MSAA results.' ;;

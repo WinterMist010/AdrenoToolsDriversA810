@@ -22,7 +22,7 @@ deliberate test, but releases should use the pins above.
 | `0025` | Vauzi-17's V4U power patch and local changes | Optional per-context request with fallback for unsupported flags. The `power` script changes its default. |
 | `51`–`52`, `54`–`56`, `58`–`64`, `66`, `69` | whitebelyash, Vauzi-17, WinterMist010 | Register workarounds, LRZ, state reuse and scheduling. 66 now avoids dynamic descriptors. |
 | `72`–`75` | Local U changes against cad5ef5553b | Reuse unchanged dynamic descriptor uploads and A8xx storage buffer encodings. Remove unused prefetch reservations and repeated empty draw groups. See the [audit](A810-AUDIT.md#descriptor-and-pipeline-work-in-u). |
-| `add_ubwc_swapchain_usage.py` | WinterMist010 | Request UBWC swapchain allocation. |
+| `add_ubwc_swapchain_usage.py` | WinterMist010 | Request UBWC swapchain allocation except for CPU access or explicit linear tiling. See the [AHB audit](../tests/a810/UBWC-AUDIT.md). |
 
 See the [hardware audit](A810-AUDIT.md) for evidence and dispositions. The
 [standalone Mesa patches](upstream/) apply directly to the U pin with
@@ -39,6 +39,13 @@ The previous U pin was `8d2f221fb675f26970e3b22b6d65bec5a3ef4e1d` at builder
 - Mesa `0dd04efa` accumulates samples per tile. Patch 63 still estimates
   fixed bandwidth overhead per tile. Patch 60 breaks ties among ready
   instructions after the scheduler applies the dependencies from `c0eb605a`.
+
+## `patches/bandwidth` (experimental U only)
+
+Local patches 80 and 81 apply after the U base scripts at the pinned revision.
+They adjust A810 render-mode selection for large color passes and high DX
+overdraw. See the [selection criteria and sources](bandwidth/README.md)
+and [device report](../tests/a810/BANDWIDTH.md).
 
 ## `patches/multidraw` (experimental U only)
 
@@ -77,3 +84,7 @@ See the [Meshelium test plan](mesh/README.md) for limits and switches.
 There is intentionally no `53-*` file. It was dropped during the performance
 patch series and the gap is kept so existing references and release notes do
 not have to be renumbered.
+
+## A810 recovery (experimental U)
+
+[82](recovery/README.md) is a local follow-up to 80–81. It uses existing sample counts on eligible native blend passes. Select `base bandwidth recovery` in that order.

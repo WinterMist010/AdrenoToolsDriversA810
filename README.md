@@ -38,8 +38,22 @@ Set environment variables in the app before starting the game. Change one settin
 
 ### U bandwidth tests on LPDDR4X and LPDDR5X
 
+The experimental [bandwidth U build](patches/bandwidth/README.md) targets
+large A810 color passes, including disposable 4× MSAA targets and repeated
+blending. Try it against standard U with the same settings. See the
+[720p ADB results](tests/a810/BANDWIDTH.md) and
+[Winlator and emulator guide](tests/a810/GAME-TESTS.md). LPDDR5X and game
+performance are unverified. Standard U and N keep their previous defaults.
+
+```bash
+PATCH_SET="base bandwidth" BUILD_VERSION=dram2U bash upstream_patches.sh
+```
+
+Set `TU_A810_BANDWIDTH=false` in that build and restart for the control policy.
+Explicit autotune algorithm and flag overrides bypass this experiment.
+
 Use the same ZIP for both memory types. Turnip cannot infer DRAM bandwidth from the GPU ID.
-Matching DXVK and vkd3d sessions normally prefer system memory. The tile cost only affects
+In standard U, matching DXVK and vkd3d sessions normally prefer system memory. The tile cost only affects
 the bandwidth algorithm. To compare per-pass GPU timings instead, enable
 `TU_A81X_PROFILE_DX=true` and restart the game. Warm up the scene before recording times.
 The profiler occasionally tries the slower mode and can increase stutter. See the

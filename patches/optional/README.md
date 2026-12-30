@@ -25,6 +25,8 @@ Append **one** set after base, for example
 
 | Set | Comparison |
 |---|---|
+| `bandwidth` | [A810 color pass selection](../bandwidth/README.md) for large 1× and 4× RGBA8 targets. Set `TU_A810_BANDWIDTH=false` to disable. |
+| `bandwidth recovery` | [82](../recovery/README.md) adds native blend recovery after 80–81. Set `TU_A810_BLEND_RECOVERY=false` to isolate the change. |
 | `shared` | 64 KiB compute shared memory on A810/812 only. Earlier builds with this limit [failed at 48 KiB on A810](../../tests/a810/RESULTS.md). |
 | `waves` | 32 resident waves and 16 waves per workgroup on A810/812. |
 | `relaxed` | 57 and 65 relax subpass and resolve waits. TU_SYSMEM_RELAX_WFI=false restores full waits in this build. |
