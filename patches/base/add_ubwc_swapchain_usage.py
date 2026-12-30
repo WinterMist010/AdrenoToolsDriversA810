@@ -57,6 +57,7 @@ GATING
     0x10000000 (AIDL BufferUsage VENDOR_MASK, bits 28-31); drivers that leave it
     zero add nothing and are unaffected.
 
+    Skip explicit linear tiling even if the query has no CPU bits.
     Skipped whenever any CPU usage bit is set: gralloc cannot give a
     CPU-mappable UBWC buffer, and as noted above this is also what makes an
     explicit VK_IMAGE_COMPRESSION_DISABLED_EXT request come out right.
@@ -109,6 +110,8 @@ NEW_AHB = """   ahb_usage_props =
        * buffer. Import-validation paths never chain it, so they keep the
        * unmodified requirement and can still accept linear buffers.
        *
+       * Linear tiling alone does not set CPU usage bits. Never request
+       * compression for that layout.
        * Skipped when CPU access is implied: gralloc cannot hand back a
        * CPU-mappable compressed buffer. That guard also covers an explicit
        * VK_IMAGE_COMPRESSION_DISABLED_EXT, which vk_image_info_to_ahb_usage()
@@ -116,8 +119,9 @@ NEW_AHB = """   ahb_usage_props =
        */
       uint64_t wn_ahb_usage = ahb_usage;
 
-      if (!(wn_ahb_usage & (AHARDWAREBUFFER_USAGE_CPU_READ_MASK |
-                            AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK)))
+      if (info->tiling != VK_IMAGE_TILING_LINEAR &&
+          !(wn_ahb_usage & (AHARDWAREBUFFER_USAGE_CPU_READ_MASK |
+                             AHARDWAREBUFFER_USAGE_CPU_WRITE_MASK)))
          wn_ahb_usage |= pdevice->ahb_vendor_usage_compressed;
 
       ahb_usage_props->androidHardwareBufferUsage = wn_ahb_usage;
