@@ -2,14 +2,10 @@
 # From: Vauzi-17
 """ir3: prefer instructions with a lower live-register effect under pressure.
 
-In choose_instr_inc, when every ready instruction increases register pressure,
-upstream breaks ties purely on distance to the nearest use. That lets large
-register consumers (vec4 ops) get scheduled early, spiking pressure past the
-GPR budget of the small parts (A810/A812 and A710-class), which costs occupancy
-and spills.
-
-This patch also compares live_effect() and only falls back to nearest-use when
-the live effect ties.
+For equally ready instructions, prefer a smaller immediate live-register
+increase before using nearest-use distance. This local heuristic can also
+extend lifetimes and reduce occupancy. See the host sweep in tests/a810.
+Patch 91 samples the switch once and includes it in the shader cache key.
 
 Env TU_IR3_SCHED_LOWER_LIVE (default true):
   true   prefer lower live_effect during pressure increase
@@ -20,15 +16,8 @@ Runs from the Mesa source root. Idempotent; warns and skips on anchor drift.
 import sys
 
 NAME = "60-ir3-sched-prefer-lower-live.py"
-MARKER = "TU_IR3_SCHED_LOWER_LIVE"
+MARKER = "IR3_DBG_NO_LOWER_LIVE"
 TARGET = "src/freedreno/ir3/ir3_sched.c"
-
-INC_OLD = '#include "util/u_math.h"\n'
-INC_NEW = (
-    '#include "util/u_math.h"\n'
-    '#include "util/u_debug.h"\n'
-    'DEBUG_GET_ONCE_BOOL_OPTION(ir3_lower_live, "TU_IR3_SCHED_LOWER_LIVE", true)\n'
-)
 
 OLD_DECL = (
     "   unsigned chosen_distance = 0;\n"
@@ -37,7 +26,7 @@ OLD_DECL = (
 )
 NEW_DECL = (
     "   unsigned chosen_distance = 0;\n"
-    "   const bool prefer_lower_live = debug_get_option_ir3_lower_live();\n"
+    "   const bool prefer_lower_live = !(ir3_shader_debug & IR3_DBG_NO_LOWER_LIVE);\n"
     "   int chosen_live = 0;\n"
     "\n"
     "   /* Pick the max delay of the remaining ready set. */\n"
@@ -56,20 +45,9 @@ OLD_PICK = (
 NEW_PICK = (
     "      unsigned distance = nearest_use(n->instr);\n"
     "      int live = prefer_lower_live ? live_effect(n->instr) : 0;\n"
-    "      bool better = !chosen || rank > chosen_rank;\n"
-    "      if (!better && rank == chosen_rank) {\n"
-    "         if (prefer_lower_live) {\n"
-    "            if (live < chosen_live)\n"
-    "               better = true;\n"
-    "            else if (live == chosen_live && distance < chosen_distance)\n"
-    "               better = true;\n"
-    "         } else {\n"
-    "            if (distance < chosen_distance)\n"
-    "               better = true;\n"
-    "         }\n"
-    "      }\n"
-    "\n"
-    "      if (better) {\n"
+    "      if (!chosen || rank > chosen_rank ||\n"
+    "          (rank == chosen_rank && (live < chosen_live ||\n"
+    "           (live == chosen_live && distance < chosen_distance)))) {\n"
     "         chosen = n;\n"
     "         chosen_distance = distance;\n"
     "         chosen_rank = rank;\n"
@@ -89,14 +67,13 @@ def main():
         print(f"{NAME}: already applied ({MARKER} present)")
         return 0
 
-    for old, what in ((INC_OLD, "include"), (OLD_DECL, "chosen_distance decl"),
+    for old, what in ((OLD_DECL, "chosen_distance decl"),
                       (OLD_PICK, "choose_instr_inc pick loop")):
         found = content.count(old)
         if found != 1:
             print(f"{NAME}: WARNING {what} anchor matched {found}x (want 1) in {TARGET}; skipped")
             return 0
 
-    content = content.replace(INC_OLD, INC_NEW, 1)
     content = content.replace(OLD_DECL, NEW_DECL, 1)
     content = content.replace(OLD_PICK, NEW_PICK, 1)
 
