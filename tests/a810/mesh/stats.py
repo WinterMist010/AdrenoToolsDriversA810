@@ -1,6 +1,6 @@
 """Summarize complete mesh runs, keeping equal weight per process."""
 import sys
-from statistics import median
+from statistics import median, quantiles
 from collections import defaultdict
 
 runs = []
@@ -18,9 +18,10 @@ for case in ("direct", "task"):
     for mode, samples in runs:
         values = sorted(samples[case])
         assert len(values) == 80
-        data[mode].append((median(values), values[75], values[79]))
+        p99 = quantiles(values, n=100, method="inclusive")[98]
+        data[mode].append((median(values), values[75], p99, values[79]))
     baseline = median(x[0] for x in data["old"])
     for mode, rows in data.items():
-        mid, tail, worst = map(median, zip(*rows))
-        print(case, mode, f"{mid:.4f} {tail:.4f} {worst:.4f} {(mid/baseline-1)*100:+.1f}%",
+        mid, p95, p99, worst = map(median, zip(*rows))
+        print(case, mode, f"{mid:.4f} {p95:.4f} {p99:.4f} {worst:.4f} {(mid/baseline-1)*100:+.1f}%",
               "runs", *(round(x[0], 4) for x in rows))

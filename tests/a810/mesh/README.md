@@ -56,7 +56,45 @@ python3 stats.py matrix.log
 ```
 
 The saved [normal](normal.txt) and [matrix](matrix.txt) samples start at the
-first RUN line. stats.py prints median, p95, median maximum, change vs old and run medians.
+first RUN line. stats.py prints median, p95, p99, median maximum, change vs old
+and run medians.
+
+The host software preflight can be built and run without extracting driver
+archives or using ADB:
+
+```bash
+MESA_SRC=turnip_workdir/mesa-upstream MESH_COMPILE_ONLY=true MESH_OUT_DIR=turnip_workdir/review82/mesh-check bash tests/a810/mesh/build.sh
+MESH_OUT_DIR=turnip_workdir/review82/mesh-check bash tests/a810/mesh/run.sh preflight
+```
+
+It uses lavapipe with two worker threads. It renders one draw for each direct
+and task-driven count of 1, 15, 16, 17, 63, 64, 65, 127, 128, 255 and 256
+workgroups. Each group writes its own color into a visible 4×4 tile, and the
+executable checks every pixel. It also checks one task draw whose task shader
+emits no mesh workgroups, plus a mixed task draw where task ID 63 emits zero
+mesh workgroups and the other task IDs emit one. These checks cover payload
+identity, partial output and the full 256-group image boundary. The preflight
+is separate from the timed workload and does not change the saved benchmark
+logs.
+
+An optional branch-form mixed-zero reproducer is in
+`preflight-task-branch.task`. It compiles and validates with the build, but is
+not run by the required preflight because the current lavapipe build launches
+the ID 63 mesh group for this branch form. To reproduce locally, replace
+`$MESH_OUT_DIR/preflight-task-mixed.spv` with the branch shader output and run
+`run.sh preflight`; rebuild to restore the uniform-select test shader.
+
+For a device-side check with a supplied mesh-driver archive, the separate mode
+`bash run.sh preflight-driver -U /path/to/mesh-driver.zip` reuses the existing
+temporary remote harness, runs at normal power, and leaves the timed default
+modes unchanged. Prepare its Android executable and shaders with
+this build command, which skips the timed binary and bundled archives:
+
+```bash
+MESH_ANDROID_PREFLIGHT_ONLY=true MESH_OUT_DIR=turnip_workdir/meshbench bash tests/a810/mesh/build.sh
+```
+
+The driver mode has not been run on a device.
 
 SHA-256 of perfU, meshU and the Android executable respectively
 

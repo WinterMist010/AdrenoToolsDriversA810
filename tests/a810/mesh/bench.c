@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 #include <time.h>
 
@@ -15,7 +16,24 @@
 #define VK(x) do { VkResult r = (x); if (r) { fprintf(stderr, "%s returned %d\n", #x, r); exit(1); } } while (0)
 #define LOAD(f) PFN_vk##f f = (PFN_vk##f)get(instance, "vk" #f); REQUIRE(f)
 #define INIT(type) .sType = VK_STRUCTURE_TYPE_##type
-enum { groups = 64, count = groups * 64, bytes = count * 4 };
+#ifdef PREFLIGHT
+#define DIRECT_SHADER "preflight-direct.spv"
+#define CHILD_SHADER "preflight-child.spv"
+#define TASK_SHADER "preflight-task.spv"
+#define MIXED_TASK_SHADER "preflight-task-mixed.spv"
+#define ZERO_TASK_SHADER "preflight-task-zero.spv"
+#define FRAG_SHADER "preflight-frag.spv"
+#else
+#define DIRECT_SHADER "direct.spv"
+#define CHILD_SHADER "child.spv"
+#define TASK_SHADER "task.spv"
+#define MIXED_TASK_SHADER "task.spv"
+#define ZERO_TASK_SHADER "task.spv"
+#define FRAG_SHADER "frag.spv"
+#endif
+enum { side = 64, count = side * side, bytes = count * 4 };
+#ifndef PREFLIGHT
+enum { groups = 64 };
 
 static double now(void)
 {
@@ -23,6 +41,7 @@ static double now(void)
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
 }
+#endif
 
 static VkShaderModule load_shader(PFN_vkCreateShaderModule CreateShaderModule, VkDevice dev, const char *path)
 {
@@ -38,10 +57,36 @@ static VkShaderModule load_shader(PFN_vkCreateShaderModule CreateShaderModule, V
     return module;
 }
 
+#ifdef PREFLIGHT
+static void check_preflight_image(const uint32_t *pixels, unsigned groups,
+                                  bool zero, bool mixed)
+{
+    for (unsigned y = 0; y < 64; y++) {
+        for (unsigned x = 0; x < 64; x++) {
+            unsigned group = (y / 4) * 16 + x / 4;
+            unsigned code = !zero && group < groups && group < 256 &&
+                            (!mixed || group != 63) ? group + 1 : 0;
+            uint32_t expected = code ? 0xff000000u | (code & 0xffu) |
+                                      ((code >> 8) << 8) : 0;
+            if (pixels[y * 64 + x] != expected) {
+                fprintf(stderr,
+                        "preflight mismatch zero-task=%u mixed-task=%u groups=%u at (%u,%u): "
+                        "got %08x expected %08x\n",
+                        zero, mixed, groups, x, y, pixels[y * 64 + x], expected);
+                exit(1);
+            }
+        }
+    }
+}
+#endif
+
 
 int main(int argc, char **argv)
 {
     setbuf(stdout, NULL);
+#ifndef __ANDROID__
+    (void) argv;
+#endif
     REQUIRE(argc <= 2);
     VkInstance instance = VK_NULL_HANDLE;
     PFN_vkGetInstanceProcAddr get;
@@ -157,7 +202,6 @@ int main(int argc, char **argv)
     LOAD(CmdCopyImageToBuffer); LOAD(EndCommandBuffer); LOAD(QueueSubmit);
     LOAD(QueueWaitIdle); LOAD(ResetCommandPool); LOAD(DestroyImageView);
     LOAD(DestroyImage);
-    enum { side = 64 };
     _Static_assert(side * side * 4 == bytes, "readback size");
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkImage images[2];
@@ -190,13 +234,17 @@ int main(int argc, char **argv)
     VkPipelineLayoutCreateInfo li={INIT(PIPELINE_LAYOUT_CREATE_INFO)};
     VkPipelineLayout layout;
     VK(CreatePipelineLayout(dev,&li,NULL,&layout));
+#ifdef PREFLIGHT
+    for(int task=0;task<4;task++){
+#else
     for(int task=0;task<2;task++){
+#endif
     VkImage image=images[0];
     VkImageView view=views[0];
     VkPipelineShaderStageCreateInfo stages[] = {
-        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_MESH_BIT_EXT,.module=load_shader(CreateShaderModule,dev,task?"child.spv":"direct.spv"),.pName="main"},
-        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=load_shader(CreateShaderModule,dev,"frag.spv"),.pName="main"},
-        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_TASK_BIT_EXT,.module=task?load_shader(CreateShaderModule,dev,"task.spv"):VK_NULL_HANDLE,.pName="main"}};
+        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_MESH_BIT_EXT,.module=load_shader(CreateShaderModule,dev,task?CHILD_SHADER:DIRECT_SHADER),.pName="main"},
+        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=load_shader(CreateShaderModule,dev,FRAG_SHADER),.pName="main"},
+        {INIT(PIPELINE_SHADER_STAGE_CREATE_INFO),.stage=VK_SHADER_STAGE_TASK_BIT_EXT,.module=task==1?load_shader(CreateShaderModule,dev,TASK_SHADER):task==2?load_shader(CreateShaderModule,dev,ZERO_TASK_SHADER):task==3?load_shader(CreateShaderModule,dev,MIXED_TASK_SHADER):VK_NULL_HANDLE,.pName="main"}};
     VkViewport viewport = {0, 0, 64, 64, 0, 1};
     VkRect2D area = {{0,0}, {64,64}};
     VkPipelineViewportStateCreateInfo vp = {INIT(PIPELINE_VIEWPORT_STATE_CREATE_INFO),
@@ -212,12 +260,20 @@ int main(int argc, char **argv)
     VkPipelineRenderingCreateInfo rendering = {INIT(PIPELINE_RENDERING_CREATE_INFO),
         .colorAttachmentCount=1, .pColorAttachmentFormats=&format};
     VkGraphicsPipelineCreateInfo info = {INIT(GRAPHICS_PIPELINE_CREATE_INFO), .pNext=&rendering,
-        .stageCount=2+task,.pStages=stages,
+        .stageCount=2+(task != 0),.pStages=stages,
         .pViewportState=&vp, .pRasterizationState=&rs, .pMultisampleState=&ms,
         .pColorBlendState=&blend, .layout=layout};
     VkPipeline pipeline;
     VK(CreateGraphicsPipelines(dev, VK_NULL_HANDLE, 1, &info, NULL, &pipeline));
-    for(int run=-16;run<80;run++){ memset(mapped,0,bytes);
+#ifdef PREFLIGHT
+    static const unsigned cases[] = {1, 15, 16, 17, 63, 64, 65, 127, 128, 255, 256};
+    unsigned case_count = task == 2 ? 1 : sizeof(cases) / sizeof(cases[0]);
+    for (unsigned test = 0; test < case_count; test++) {
+        unsigned groups = cases[test];
+#else
+    for(int run=-16;run<80;run++){
+#endif
+        memset(mapped,0,bytes);
         VkCommandBufferBeginInfo begin = {INIT(COMMAND_BUFFER_BEGIN_INFO)};
         VK(BeginCommandBuffer(cmd, &begin));
         VkImageMemoryBarrier barrier = {INIT(IMAGE_MEMORY_BARRIER), .image=image,
@@ -233,7 +289,14 @@ int main(int argc, char **argv)
             .colorAttachmentCount=1, .pColorAttachments=&attachment};
         CmdBeginRendering(cmd, &pass);
         CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+#ifdef PREFLIGHT
+        if (task == 2)
+            CmdDrawMeshTasksEXT(cmd, 1, 1, 1);
+        else
+            CmdDrawMeshTasksEXT(cmd, groups, 1, 1);
+#else
         for(int j=0;j<8;j++) CmdDrawMeshTasksEXT(cmd,128,1,1);
+#endif
         CmdEndRendering(cmd);
         barrier.oldLayout = barrier.newLayout;
         barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
@@ -249,17 +312,28 @@ int main(int argc, char **argv)
         CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                            0, 1, &host, 0, NULL, 0, NULL);
         VK(EndCommandBuffer(cmd));
+#ifndef PREFLIGHT
         double recorded = now();
+#endif
         VkSubmitInfo submit = {INIT(SUBMIT_INFO), .commandBufferCount=1, .pCommandBuffers=&cmd};
         VK(QueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
         VK(QueueWaitIdle(queue));
+#ifndef PREFLIGHT
         double done = now();
+#endif
+#ifdef PREFLIGHT
+            check_preflight_image(mapped, groups, task == 2, task == 3);
+            VK(ResetCommandPool(dev,commands,0));
+        }
+        printf("preflight %s passed\n", task == 0 ? "direct" : task == 1 ? "task/payload" : task == 2 ? "zero-task" : "mixed-zero/task-payload");
+#else
         for(unsigned i=0;i<count;i++) REQUIRE(((uint32_t*)mapped)[i]==0xffff00ff);
         if(run>=0) printf("%s %d %.6f\n",task?"task":"direct",run,done-recorded);
         VK(ResetCommandPool(dev,commands,0));
     }
+#endif
     DestroyPipeline(dev,pipeline,NULL);
-    for(int i=0;i<2+task;i++) DestroyShaderModule(dev,stages[i].module,NULL);
+    for(int i=0;i<2+(task != 0);i++) DestroyShaderModule(dev,stages[i].module,NULL);
     }
     DestroyPipelineLayout(dev,layout,NULL);
     DestroyCommandPool(dev,commands,NULL);

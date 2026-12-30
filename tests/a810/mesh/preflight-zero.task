@@ -1,0 +1,9 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+layout(local_size_x=32) in;
+struct Payload { uint id; };
+taskPayloadSharedEXT Payload payload;
+void main()
+{
+    EmitMeshTasksEXT(0, 1, 1);
+}

@@ -1,0 +1,12 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+layout(local_size_x=32) in;
+struct Payload { uint id; };
+taskPayloadSharedEXT Payload payload;
+void main()
+{
+    if (gl_LocalInvocationIndex == 0)
+        payload.id = gl_WorkGroupID.x;
+    barrier();
+    EmitMeshTasksEXT(gl_WorkGroupID.x == 63u ? 0u : 1u, 1, 1);
+}
