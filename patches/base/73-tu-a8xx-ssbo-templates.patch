@@ -1,0 +1,68 @@
+--- a/src/freedreno/vulkan/tu_descriptor_set.cc
++++ b/src/freedreno/vulkan/tu_descriptor_set.cc
+@@ -20,6 +20,7 @@
+ #include "tu_descriptor_set.h"
+ 
+ #include "util/mesa-blake3.h"
++#include "util/u_debug.h"
+ #include "util/format/u_format.h"
+ #include "vk_acceleration_structure.h"
+ #include "vk_descriptors.h"
+@@ -1126,6 +1127,36 @@
+    };
+ }
+ 
++/* A8xx native SSBOs have a fixed format and swizzle for each view.
++ * Ask FDL to encode these once, then replace just the address and element
++ * count. No device, buffer or application data is retained.
++ */
++struct tu_a8xx_ssbo_views {
++   uint32_t r16[FDL6_TEX_CONST_DWORDS];
++   uint32_t r8[FDL6_TEX_CONST_DWORDS];
++   bool enabled;
++
++   tu_a8xx_ssbo_views()
++   {
++      enabled = debug_get_bool_option("TU_SSBO_TEMPLATES", true);
++      if (!enabled)
++         return;
++
++      fdl6_buffer_view_init<A8XX>(r16, PIPE_FORMAT_R16_UINT, tu_swiz(X, Y, Z, W), 0, 2);
++      fdl6_buffer_view_init<A8XX>(r8, PIPE_FORMAT_R8_UINT, tu_swiz(X, Y, Z, W), 0, 1);
++   }
++};
++
++static inline void
++write_a8xx_ssbo_view(uint32_t *dst, const uint32_t *view,
++                     uint64_t va, uint32_t elements)
++{
++   dst[0] = A8XX_TEX_MEMOBJ_0_INSTANCE_DESC_BASE_LO(va);
++   dst[1] = view[1] | A8XX_TEX_MEMOBJ_1_BASE_HI(va >> 32);
++   dst[2] = A8XX_TEX_MEMOBJ_2_NUM_ELEMENTS(elements);
++   memcpy(dst + 3, view + 3, (FDL6_TEX_CONST_DWORDS - 3) * sizeof(uint32_t));
++}
++
+ template <chip CHIP>
+ static void
+ write_buffer_descriptor_addr(const struct tu_device *device,
+@@ -1145,6 +1176,20 @@
+    assert(!info->props.storage_8bit || (info->props.storage_16bit &&
+                                        info->props.has_isam_v));
+ 
++   if (CHIP == A8XX && info->props.storage_16bit && info->props.has_isam_v &&
++       info->props.storage_8bit &&
++       !device->physical_device->compiler_options.enable_ssbo_emulation &&
++       buffer_info && buffer_info->address) {
++      static const tu_a8xx_ssbo_views views;
++      if (views.enabled) {
++         const uint64_t va = buffer_info->address;
++         const uint32_t range = buffer_info->range;
++         write_a8xx_ssbo_view(dst, views.r16, va, range / 2);
++         write_a8xx_ssbo_view(dst + FDL6_TEX_CONST_DWORDS, views.r8, va, range);
++         return;
++      }
++   }
++
+    unsigned num_descriptors = 1 +
+       COND(info->props.storage_16bit && !info->props.has_isam_v, 1) +
+       COND(info->props.storage_8bit, 1);

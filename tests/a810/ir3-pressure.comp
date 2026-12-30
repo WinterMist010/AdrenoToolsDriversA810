@@ -1,0 +1,63 @@
+#version 450
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+layout(local_size_x = 64) in;
+
+layout(constant_id = 0) const uint words = 256;
+layout(constant_id = 1) const uint scratch = 1;
+layout(constant_id = 2) const uint requested = 0;
+
+layout(set = 0, binding = 0, std430) buffer SamplesAndResults {
+   uint data[];
+} samples;
+
+shared vec4 tile[words / 4];
+
+vec4 load_sample(uint word)
+{
+   return uintBitsToFloat(uvec4(samples.data[word], samples.data[word + 1],
+                                samples.data[word + 2], samples.data[word + 3]));
+}
+
+void main()
+{
+   const uint tile_count = words / 4;
+   const uint lane = gl_LocalInvocationID.x;
+
+   for (uint i = lane; i < tile_count; i += 64)
+      tile[i] = load_sample((i * 4) % words);
+   barrier();
+
+   const uint base = (lane * scratch) % tile_count;
+   const vec4 tap0 = tile[(base + 0) % tile_count];
+   const vec4 tap1 = tile[(base + 1) % tile_count];
+   const vec4 tap2 = tile[(base + 2) % tile_count];
+   const vec4 tap3 = tile[(base + 3) % tile_count];
+   const vec4 tap4 = tile[(base + 4) % tile_count];
+   const vec4 tap5 = tile[(base + 5) % tile_count];
+   const vec4 tap6 = tile[(base + 6) % tile_count];
+   const vec4 tap7 = tile[(base + 7) % tile_count];
+
+   float filtered = dot(tap0, vec4(0.30, 0.20, 0.10, 0.05));
+   filtered = fma(dot(tap1, vec4(0.24, 0.16, 0.08, 0.04)), 1.0, filtered);
+   filtered = fma(dot(tap2, vec4(0.18, 0.12, 0.06, 0.03)), 1.0, filtered);
+   filtered = fma(dot(tap3, vec4(0.12, 0.08, 0.04, 0.02)), 1.0, filtered);
+   filtered = fma(dot(tap4, vec4(0.08, 0.05, 0.03, 0.01)), 1.0, filtered);
+   filtered = fma(dot(tap5, vec4(0.06, 0.04, 0.02, 0.01)), 1.0, filtered);
+   filtered = fma(dot(tap6, vec4(0.04, 0.03, 0.01, 0.01)), 1.0, filtered);
+   filtered = fma(dot(tap7, vec4(0.02, 0.02, 0.01, 0.01)), 1.0, filtered);
+
+   const uint uniform_source = requested == 0 ? 0 : (requested - 1) % gl_SubgroupSize;
+   const float uniform_sample = subgroupShuffle(filtered, uniform_source);
+
+   const uint data_index = (gl_GlobalInvocationID.x * 3 + scratch) % words;
+   const uint dynamic_source = (gl_SubgroupInvocationID + samples.data[data_index]) % gl_SubgroupSize;
+   const float dynamic_sample = subgroupShuffle(filtered, dynamic_source);
+
+   uint result = floatBitsToUint(fma(dynamic_sample, 0.25,
+                                     fma(uniform_sample, 0.5, filtered)));
+   if (requested != 0 && gl_SubgroupSize != requested)
+      result ^= 0x80000000u;
+   samples.data[gl_GlobalInvocationID.x] = result;
+}

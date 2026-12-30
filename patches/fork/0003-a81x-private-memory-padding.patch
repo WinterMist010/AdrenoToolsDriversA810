@@ -1,0 +1,42 @@
+diff --git a/src/freedreno/common/freedreno_dev_info.h b/src/freedreno/common/freedreno_dev_info.h
+index abd266a..122e385 100644
+--- a/src/freedreno/common/freedreno_dev_info.h
++++ b/src/freedreno/common/freedreno_dev_info.h
+@@ -512,6 +512,7 @@ struct fd_dev_info {
+       bool subpass_fence_cleans_resolve;
+       /* If GMEM needs to be disabled for this GPU */
+       bool disable_gmem;
++      bool extra_pvtmem;
+ 
+       /* GMEM size in bytes */
+       uint32_t gmem_size;
+diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
+index fbda6b6..6331324 100644
+--- a/src/freedreno/common/freedreno_devices.py
++++ b/src/freedreno/common/freedreno_devices.py
+@@ -1439,6 +1439,7 @@ a8xx_gen2 = GPUProps(
+ )
+ 
+ a8xx_810 = GPUProps(
++    extra_pvtmem = True,
+     # Use the bounded A810 VPC sizes in both layouts. Inherit the gen1
+     # per-CCU cache sizes and selectors for the single CCU.
+     sysmem_vpc_attr_buf_size = 48 * 1024,
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 2f01ebd..7f747d8 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3073,8 +3073,11 @@ tu_setup_pvtmem(struct tu_device *dev,
+          align(pvtmem_bo->per_fiber_size *
+                   dev->physical_device->info->fibers_per_sp,
+                1 << 12);
+-      uint32_t total_size =
+-         dev->physical_device->info->num_sp_cores * pvtmem_bo->per_sp_size;
++      /* Preserve A81x backing without changing the programmed stride. */
++      const struct fd_dev_info *info = dev->physical_device->info;
++      const uint64_t total_size =
++         (uint64_t) (info->num_sp_cores + info->props.extra_pvtmem) *
++         pvtmem_bo->per_sp_size;
+ 
+       VkResult result = tu_bo_init_new(dev, NULL, &pvtmem_bo->bo, total_size,
+                                        TU_BO_ALLOC_INTERNAL_RESOURCE, "pvtmem");

@@ -1,0 +1,26 @@
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -9715,6 +9715,12 @@
+       }
+    }
+
++   /* Topology, index size, GS and tessellation state are constant for
++    * this call. Compute the packet word after the first draw setup.
++    */
++   static const bool reuse_initiator =
++      debug_get_bool_option("TU_MULTIDRAW_INITIATOR", false);
++   uint32_t initiator = 0;
+    uint32_t i = 0;
+    vk_foreach_multi_draw_indexed(draw, i, pIndexInfo, drawCount, stride) {
+       int32_t vertexOffset = pVertexOffset ? *pVertexOffset : draw->vertexOffset;
+@@ -9730,7 +9736,9 @@
+       }
+
+       tu_cs_emit_pkt7(cs, CP_DRAW_INDX_OFFSET, 7);
+-      tu_cs_emit(cs, tu_draw_initiator(cmd, DI_SRC_SEL_DMA));
++      if (i == 0 || !reuse_initiator)
++         initiator = tu_draw_initiator(cmd, DI_SRC_SEL_DMA);
++      tu_cs_emit(cs, initiator);
+       tu_cs_emit(cs, instanceCount);
+       tu_cs_emit(cs, draw->indexCount);
+       tu_cs_emit(cs, draw->firstIndex);

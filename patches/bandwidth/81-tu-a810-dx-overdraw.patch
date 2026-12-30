@@ -1,0 +1,65 @@
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -1452,7 +1452,9 @@
+       config_t entry_config = entry.config;
+       config_t at_config = at.active_config.load();
+
+-      if (entry_config.test(metric_flag::SAMPLES) && at_config.is_enabled(algorithm::BANDWIDTH))
++      /* The A810 DX path collects samples only for selected color passes. */
++      if (entry_config.test(metric_flag::SAMPLES) &&
++          (at_config.is_enabled(algorithm::BANDWIDTH) || at.a810_bandwidth))
+          bandwidth.update(entry.get_samples_passed());
+       if (entry_config.test(metric_flag::TS)) {
+          const uint64_t duration = entry.get_rp_duration();
+@@ -1966,6 +1968,28 @@
+    return src.samples == VK_SAMPLE_COUNT_1_BIT && src.store && samples <= pixels + pixels / 8;
+ }
+
++/* The DX default avoids tracking most passes. Only pay for samples
++ * when the estimated per-draw cost matches a full color read + write.
++ * Require several layers of measured coverage before switching to GMEM.
++ */
++static bool
++tu_a810_track_blend(const tu_cmd_state *state)
++{
++   const auto &pass = *state->pass;
++   if (pass.attachment_count != 1 || !tu_a810_color_pass(state))
++      return false;
++
++   const auto &src = pass.attachments[0];
++   return src.samples == VK_SAMPLE_COUNT_1_BIT && src.store &&
++          state->rp.drawcall_bandwidth_per_sample_sum == uint64_t(state->rp.drawcall_count) * src.cpp * 2;
++}
++
++static bool
++tu_a810_heavy_blend(const tu_framebuffer *fb, uint64_t samples)
++{
++   return samples >= uint64_t(fb->width) * fb->height * 4;
++}
++
+ tu_autotune::render_mode
+ tu_autotune::get_optimal_mode(struct tu_cmd_buffer *cmd_buffer, rp_ctx_t *rp_ctx, rp_key_opt key_opt)
+ {
+@@ -2056,6 +2080,11 @@
+     * However, certain options such as latency sensitive mode take precedence over any of the other autotuner options
+     * and we cannot do so in those cases.
+     */
++   const bool track_blend = a810_bandwidth && config.is_enabled(algorithm::PREFER_SYSMEM) &&
++                            tu_a810_track_blend(cmd_state);
++   if (track_blend)
++      config.set_algo(algorithm::BANDWIDTH);
++
+    bool can_early_return = !config.test(mod_flag::PREEMPT_OPTIMIZE);
+    const char *early_return_reason = nullptr;
+    auto early_return_mode = [&]() -> std::optional<render_mode> {
+@@ -2124,7 +2153,10 @@
+       return forced(early_return_reason, *early_return_mode);
+    }
+
++   if (track_blend)
++      return tu_a810_heavy_blend(framebuffer, history.bandwidth.samples()) ? render_mode::GMEM : render_mode::SYSMEM;
++
+    if (config.is_enabled(algorithm::PROFILED) || config.is_enabled(algorithm::PROFILED_IMM))
+       return history.profiled.get_optimal_mode(history);
+
+    if (config.is_enabled(algorithm::BANDWIDTH)) {

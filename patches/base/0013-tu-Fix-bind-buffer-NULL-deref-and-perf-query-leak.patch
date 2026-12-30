@@ -6,18 +6,12 @@ Subject: [PATCH] tu: fix a NULL dereference in tu_BindBufferMemory2() and a perf
 Two independent fixes found while auditing the A8XX codepaths
 (whitebelyash/mesa-unified#12).
 
-tu_BindBufferMemory2(): memory == VK_NULL_HANDLE is a real case via
-the VK_KHR_maintenance5 bind-status-query pattern, which this
-function already partially implements.  It sets buffer->bo to NULL
-and then unconditionally dereferences it in the following
-vk_address_binding_report() call.  Guard the report.
+The existing null-memory branch clears buffer->bo. Avoid dereferencing it
+in the address report. This defensive check does not change Vulkan valid
+usage. In the query pool destructor the repeated raw predicate makes the
+derived counter release unreachable. Match the creation predicate.
 
-tu_query_pool_destroy(): the derived-counter cleanup branch tested
-is_perf_query_raw() a second time instead of
-is_perf_query_derived(), so it was unreachable and every derived
-query pool leaked its fd_derived_counter_collection plus the
-hardware counters it reserved.
-
+Assisted-by: LLM
 ---
   src/freedreno/vulkan/tu_buffer.cc     | 8 +++++---
   src/freedreno/vulkan/tu_query_pool.cc | 2 +-

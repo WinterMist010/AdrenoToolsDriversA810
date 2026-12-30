@@ -1,0 +1,91 @@
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -324,8 +324,12 @@
+ 
+       a810_bandwidth = tu_a810_bandwidth_enabled(device->physical_device->dev_id.chip_id,
+                                                  device->instance->vk.app_info.engine_name, algo_strv);
+-      if (TU_DEBUG(STARTUP))
++      a810_blend_recovery = a810_bandwidth && algo_strv != "prefer_sysmem" &&
++                            debug_get_bool_option("TU_A810_BLEND_RECOVERY", true);
++      if (TU_DEBUG(STARTUP)) {
+          mesa_logi("TU_A810_BANDWIDTH: %s", a810_bandwidth ? "active" : "inactive");
++         mesa_logi("TU_A810_BLEND_RECOVERY: %s", a810_blend_recovery ? "active" : "inactive");
++      }
+ 
+       if (!algo_strv.empty()) {
+          if (algo_strv == "bandwidth") {
+@@ -576,6 +580,7 @@
+    bool sysmem;
+    uint32_t tile_count;
+    uint32_t draw_count;
++   uint32_t a810_blend_pixels = 0; /* Zero unless this entry qualifies for recovery. */
+ 
+    rp_entry(struct tu_device *device, rp_history_handle &&history, config_t config, uint32_t draw_count)
+        : device(device), map(nullptr), history(std::move(history)), config(config), draw_count(draw_count)
+@@ -1104,12 +1109,33 @@
+     private:
+       exponential_average<uint32_t> mean_samples_passed;
+ 
++      /* Image identity survives a change in scissor coverage. The long
++       * average takes 39 results to return from 8 layers to <= 1.125.
++       * Count consecutive light results separately, leaving the estimator
++       * intact for other users of this key. Submit is the sole writer.
++       */
++      static constexpr uint8_t LIGHT_RESULTS = 3;
++      std::atomic<uint8_t> light_run{0};
++
+     public:
+       uint32_t samples() const { return mean_samples_passed.get(); }
+ 
+-      void update(uint32_t samples)
++      void update(uint64_t samples, uint32_t blend_pixels, bool recover)
+       {
+          mean_samples_passed.add(samples);
++         if (recover) {
++            uint8_t run = light_run.load(std::memory_order_relaxed);
++            if (!samples || samples > blend_pixels)
++               run = 0;
++            else if (run < LIGHT_RESULTS)
++               ++run;
++            light_run.store(run, std::memory_order_relaxed);
++         }
++      }
++
++      bool recently_light() const
++      {
++         return light_run.load(std::memory_order_relaxed) == LIGHT_RESULTS;
+       }
+ 
+       render_mode get_optimal_mode(rp_history &history,
+@@ -1455,7 +1481,7 @@
+       /* The A810 DX path collects samples only for selected color passes. */
+       if (entry_config.test(metric_flag::SAMPLES) &&
+           (at_config.is_enabled(algorithm::BANDWIDTH) || at.a810_bandwidth))
+-         bandwidth.update(entry.get_samples_passed());
++         bandwidth.update(entry.get_samples_passed(), entry.a810_blend_pixels, at.a810_blend_recovery);
+       if (entry_config.test(metric_flag::TS)) {
+          const uint64_t duration = entry.get_rp_duration();
+          if (!duration)
+@@ -2164,6 +2190,12 @@
+        * across the tile grid. Keep recording samples so overdraw can
+        * move the pass back to the regular bandwidth model.
+        */
++      if (a810_blend_recovery && tu_a810_track_blend(cmd_state)) {
++         (*rp_ctx)->a810_blend_pixels = framebuffer->width * framebuffer->height;
++         if (history.bandwidth.recently_light())
++            return render_mode::SYSMEM;
++      }
++
+       if (a810_bandwidth && tu_a810_light_color(cmd_state, history.bandwidth.samples()))
+          return render_mode::SYSMEM;
+ 
+--- a/src/freedreno/vulkan/tu_autotune.h
++++ b/src/freedreno/vulkan/tu_autotune.h
+@@ -26,6 +26,7 @@
+  private:
+    bool enabled = true;
+    bool a810_bandwidth = false;
++   bool a810_blend_recovery = false;
+    struct tu_device *device;
+ 
+    /** Configuration **/

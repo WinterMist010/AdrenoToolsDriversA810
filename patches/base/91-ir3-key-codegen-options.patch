@@ -1,0 +1,62 @@
+--- a/src/freedreno/ir3/ir3_compiler.h
++++ b/src/freedreno/ir3/ir3_compiler.h
+@@ -324,6 +324,10 @@
+    IR3_DBG_RAMSGS = BITFIELD_BIT(23),
+    IR3_DBG_NOALIASTEX = BITFIELD_BIT(24),
+    IR3_DBG_NOALIASRT = BITFIELD_BIT(25),
++
++   /* Code generation options from TU_IR3_*, included in the cache key. */
++   IR3_DBG_NO_LOWER_LIVE = BITFIELD_BIT(26),
++   IR3_DBG_SHUFFLE_BROADCAST = BITFIELD_BIT(27),
+ };
+ 
+ extern enum ir3_shader_debug ir3_shader_debug;
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -211,7 +211,17 @@
+ static void
+ __debug_init(void)
+ {
+-   ir3_shader_debug = debug_get_option_ir3_shader_debug();
++   /* Read TU_IR3_* once, before looking up any shader.  Both Turnip
++    * pipeline keys and the IR3 disk cache use ir3_shader_debug_hash_key().
++    * IR3_SHADER_DEBUG=all must not opt into experimental lowering.
++    */
++   ir3_shader_debug = debug_get_option_ir3_shader_debug() &
++      ~(IR3_DBG_NO_LOWER_LIVE | IR3_DBG_SHUFFLE_BROADCAST);
++   if (!debug_get_bool_option("TU_IR3_SCHED_LOWER_LIVE", true))
++      ir3_shader_debug |= IR3_DBG_NO_LOWER_LIVE;
++   if (debug_get_bool_option("TU_IR3_SHUFFLE_BROADCAST", false))
++      ir3_shader_debug |= IR3_DBG_SHUFFLE_BROADCAST;
++
+    ir3_shader_override_path =
+       __normal_user() ? debug_get_option_ir3_shader_override_path() : NULL;
+ 
+--- a/src/freedreno/ir3/ir3_lower_subgroups.c
++++ b/src/freedreno/ir3/ir3_lower_subgroups.c
+@@ -6,7 +6,7 @@
+ #include "ir3.h"
+ #include "ir3_nir.h"
+ #include "util/ralloc.h"
+-#include "util/u_debug.h"
++#include "ir3_compiler.h"
+ 
+ /* Subgroup shuffles with a uniform index are a broadcast.  The relative
+  * lowering below turns them into a loop over every distinct offset, which on
+@@ -17,7 +17,6 @@
+  * Off by default until it has had a few release cycles of testing; enable with
+  * TU_IR3_SHUFFLE_BROADCAST=1.
+  */
+-DEBUG_GET_ONCE_BOOL_OPTION(ir3_shuffle_broadcast, "TU_IR3_SHUFFLE_BROADCAST", false)
+ 
+ /* Lower several macro-instructions needed for shader subgroup support that
+  * must be turned into if statements. We do this after RA and post-RA
+@@ -924,7 +923,7 @@
+        * paths are only used for 32-bit values; other bit sizes keep the
+        * rotate-based lowering below.
+        */
+-      if (debug_get_option_ir3_shuffle_broadcast() && val->bit_size == 32) {
++      if ((ir3_shader_debug & IR3_DBG_SHUFFLE_BROADCAST) && val->bit_size == 32) {
+          if (!abs_index->divergent) {
+             nir_def *res = nir_read_invocation_cond_ir3(
+                b, val->bit_size, val,

@@ -1,0 +1,45 @@
+--- a/src/freedreno/vulkan/tu_mesh.cc
++++ b/src/freedreno/vulkan/tu_mesh.cc
+@@ -304,6 +304,10 @@
+       index = nir_load_global(b, 1, 32, addr_add(b, rec, index_offset),
+                               .align_mul = 4);
+       dead = nir_ieq_imm(b, index, TU_MESH_DEAD_INDEX);
++      /* Bound the fetch after checking the sentinel. Live indices now
++       * come directly from the application mesh shader.
++       */
++      index = nir_umin(b, index, nir_imm_int(b, io->max_vertices - 1));
+    }
+
+    /* Dead corners (primitives past the count or culled) only need a position
+@@ -590,15 +594,25 @@
+    nir_def *addr =
+       addr_add(b, e->index_addr,
+                nir_imul_imm(b, p, io->verts_per_prim * 4));
++   if (!io->indexed) {
++      /* Live corners already contain the local indices the VS needs.
++       * Only mark culled and unused primitives. In particular, do not
++       * read unwritten indices beyond the output count.
++       */
++      nir_push_if(b, nir_inot(b, live));
++      nir_def *dead = nir_imm_int(b, TU_MESH_DEAD_INDEX);
++      nir_store_global(b, nir_replicate(b, dead, io->verts_per_prim), addr,
++                       .write_mask = nir_component_mask(io->verts_per_prim),
++                       .align_mul = 4);
++      nir_pop_if(b, NULL);
++      return;
++   }
++
+    nir_def *index = nir_load_global(b, io->verts_per_prim, 32, addr,
+                                     .align_mul = 4);
+    index = nir_umin(b, index, nir_imm_int(b, io->max_vertices - 1));
+-   if (io->indexed) {
+-      index = nir_iadd(b, index, nir_ishl_imm(b, e->wg, io->vertex_shift));
+-      index = nir_bcsel(b, live, index, nir_imm_int(b, TU_MESH_DEAD_VERTEX));
+-   } else {
+-      index = nir_bcsel(b, live, index, nir_imm_int(b, TU_MESH_DEAD_INDEX));
+-   }
++   index = nir_iadd(b, index, nir_ishl_imm(b, e->wg, io->vertex_shift));
++   index = nir_bcsel(b, live, index, nir_imm_int(b, TU_MESH_DEAD_VERTEX));
+    nir_store_global(b, index, addr,
+                     .write_mask = nir_component_mask(io->verts_per_prim),
+                     .align_mul = 4);

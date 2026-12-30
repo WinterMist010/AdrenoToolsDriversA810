@@ -1,0 +1,8 @@
+- Updated U to Mesa `cad5ef5553b` with Vulkan headers 1.4.370 and upstream fragment wave-pair handling.
+- A810/812 now use 48/16/20 KiB VPC buffers in both layouts and zero SP hysteresis based on the stock A810 driver. This leaves 220 KiB for GMEM tiles. Retained 32×16 alignment, 32 KiB compute shared memory, 16-wave limits and extra scratch backing.
+- Kept full synchronization, sample shading and normal power management by default. Mesh emulation now requires `TU_MESH_EMULATION=true` because its workgroup limits are below Vulkan requirements.
+- Fixed both layout checks and private-memory allocation retries. The revised U passed A810 pixel checks at 64×64 and 544×544, including 4× MSAA, and all supported compute probes.
+- A810/812 skip sysmem flushes dedicated to empty resolve lists. Set `TU_SYSMEM_SKIP_EMPTY_RESOLVES=false` to restore them.
+- Corrected bandwidth accounting and reduced autotune storage. Try `TU_A81X_PROFILE_DX=true` for experimental DXVK/vkd3d profiling. No measured speedup is claimed for either memory type.
+- Indexed multi-draw can reuse the draw initiator with `TU_MULTIDRAW_INITIATOR=true`. It remains off by default pending device tests.
+- Reduced repeated descriptor work and unused pipeline allocations on draw-heavy paths. The new `A810_DRAW=1` test checks indexed rendering and times updates, recording and submission. The indexed probe passed on A810. Sustained game performance remains unverified.

@@ -1,0 +1,43 @@
+--- a/src/freedreno/vulkan/tu_common.h
++++ b/src/freedreno/vulkan/tu_common.h
+@@ -162,6 +162,7 @@
+    TU_PREDICATE_NON_SUBSAMPLED_NO_FAST_STORE = 9,
+    TU_PREDICATE_MESH_TASK = 10,
+    TU_PREDICATE_MESH = 11,
++   TU_PREDICATE_MESH_BLOCK = 12,
+ };
+
+ /* Onchip timestamp register layout. */
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -11208,10 +11208,26 @@
+       return;
+    }
+
+-   for (uint32_t i = 0; i < ms->mesh.num_chunks; i++) {
+-      uint64_t args = tu_mesh_chunk_args(cmd, TU_MESH_MS_TABLE_OFFSET, i);
+-      tu_mesh_begin_chunk_cond<CHIP>(cs, args, TU_PREDICATE_MESH);
+-      tu_mesh_emit_chunk<CHIP>(cmd, cs, ms, i * chunk, 0, args);
++   /* The setup shader enables exactly a prefix of chunks. Use its
++    * first predicate to skip a whole block when the prefix ends.
++    * Keep the outer predicate distinct across IB splits and nested
++    * task draws. A block of one restores the original sequence.
++    */
++   static const bool blocks = debug_get_bool_option("TU_MESH_BLOCKS", true);
++   const uint32_t width = blocks && cs->cond_stack_depth + 2 <= TU_COND_EXEC_STACK_SIZE
++                             ? 16 : 1;
++   for (uint32_t first = 0; first < ms->mesh.num_chunks; first += width) {
++      const uint32_t end = MIN2(first + width, ms->mesh.num_chunks);
++      uint64_t args = tu_mesh_chunk_args(cmd, TU_MESH_MS_TABLE_OFFSET, first);
++      tu_mesh_begin_chunk_cond<CHIP>(cs, args, width == 1 ? TU_PREDICATE_MESH
++                                                         : TU_PREDICATE_MESH_BLOCK);
++      tu_mesh_emit_chunk<CHIP>(cmd, cs, ms, first * chunk, 0, args);
++      for (uint32_t i = first + 1; i < end; i++) {
++         args = tu_mesh_chunk_args(cmd, TU_MESH_MS_TABLE_OFFSET, i);
++         tu_mesh_begin_chunk_cond<CHIP>(cs, args, TU_PREDICATE_MESH);
++         tu_mesh_emit_chunk<CHIP>(cmd, cs, ms, i * chunk, 0, args);
++         tu_cond_exec_end(cs);
++      }
+       tu_cond_exec_end(cs);
+    }
+ }

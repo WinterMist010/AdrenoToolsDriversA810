@@ -1,0 +1,82 @@
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1490,12 +1490,12 @@
+
+ #define TU6_EMIT_VERTEX_INPUT_MAX_DWORDS (MAX_VERTEX_ATTRIBS * 2 + 1)
+
++template <chip CHIP>
+ static VkResult
+ tu_pipeline_allocate_cs(struct tu_device *dev,
+                         struct tu_pipeline *pipeline,
+                         struct tu_pipeline_layout *layout,
+-                        struct tu_pipeline_builder *builder,
+-                        const struct ir3_shader_variant *compute)
++                        struct tu_pipeline_builder *builder)
+ {
+    uint32_t size = 1024;
+
+@@ -1506,13 +1506,21 @@
+          size += TU6_EMIT_VERTEX_INPUT_MAX_DWORDS;
+       }
+
+-      if (set_combined_state(builder, pipeline,
++      /* Only A6xx emits the descriptor prefetch IB. Match the emission
++       * guard so newer chips never walk the layout or reserve its space.
++       */
++      if (CHIP == A6XX && set_combined_state(builder, pipeline,
+                              VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT |
+                              VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT)) {
+          size += tu6_load_state_size(pipeline, layout);
+       }
++   } else if (CHIP == A6XX) {
++      size += tu6_load_state_size(pipeline, layout);
+    } else {
+-      size += tu6_load_state_size(pipeline, layout);
++      /* Compute program state belongs to the shader. The zero-initialized
++       * pipeline needs no command stream without a prefetch IB.
++       */
++      return VK_SUCCESS;
+    }
+
+    /* Allocate the space for the pipeline out of the device's RO suballocator.
+@@ -4558,12 +4566,14 @@
+                    struct tu_device *dev,
+                    const VkAllocationCallbacks *alloc)
+ {
+-   tu_cs_finish(&pipeline->cs);
+-   TU_RMV(resource_destroy, dev, &pipeline->bo);
+-
+-   mtx_lock(&dev->pipeline_mutex);
+-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &pipeline->bo);
+-   mtx_unlock(&dev->pipeline_mutex);
++   if (pipeline->bo.bo) {
++      tu_cs_finish(&pipeline->cs);
++      TU_RMV(resource_destroy, dev, &pipeline->bo);
++
++      mtx_lock(&dev->pipeline_mutex);
++      tu_suballoc_bo_free(&dev->pipeline_suballoc, &pipeline->bo);
++      mtx_unlock(&dev->pipeline_mutex);
++   }
+
+    if (pipeline->type == TU_PIPELINE_GRAPHICS_LIB) {
+       struct tu_graphics_lib_pipeline *library =
+@@ -4667,8 +4677,8 @@
+       }
+    }
+
+-   result = tu_pipeline_allocate_cs(builder->device, *pipeline,
+-                                    &builder->layout, builder, NULL);
++   result = tu_pipeline_allocate_cs<CHIP>(builder->device, *pipeline,
++                                          &builder->layout, builder);
+    if (result != VK_SUCCESS) {
+       tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
+       vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
+@@ -5148,7 +5158,7 @@
+    tu_pipeline_set_linkage(&pipeline->base.program.link[MESA_SHADER_COMPUTE],
+                            &shader->const_state, v);
+
+-   result = tu_pipeline_allocate_cs(dev, &pipeline->base, layout, NULL, v);
++   result = tu_pipeline_allocate_cs<CHIP>(dev, &pipeline->base, layout, NULL);
+    if (result != VK_SUCCESS)
+       goto fail;
+

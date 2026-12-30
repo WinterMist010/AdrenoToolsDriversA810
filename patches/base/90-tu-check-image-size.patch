@@ -1,0 +1,85 @@
+From a90d9204b22feb78249a3609b525deb6abcfc1b4 Mon Sep 17 00:00:00 2001
+From: Birk Skyum <birk.skyum@pm.me>
+Date: Thu, 3 Dec 2026 00:47:46 +0100
+Subject: [PATCH] tu: reject images exceeding maxResourceSize with
+ VK_ERROR_OUT_OF_DEVICE_MEMORY
+
+Turnip advertises maxResourceSize = UINT32_MAX, but tu_image_init() never
+checked image->total_size against it. Reject images over UINT32_MAX at
+the end of tu_image_init() (after total_size is computed for
+vkGetDeviceImageMemoryRequirements), check explicit rowPitch > UINT32_MAX,
+use 64-bit multi-plane offset alignment, and propagate errors in
+tu_init_msrtss_attachments().
+
+Fixes WebGPU CTS webgpu:api,operation,uncapturederror:* and
+webgpu:api,validation,error_scope:* on Adreno.
+
+Cc: mesa-stable
+Signed-off-by: Birk Skyum <birk.skyum@pm.me>
+Generated-by: LLM
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/47010>
+---
+ src/freedreno/vulkan/tu_device.cc |  7 +++++--
+ src/freedreno/vulkan/tu_image.cc  | 14 ++++++++++----
+ 2 files changed, 15 insertions(+), 6 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d735338ca9b6..c90c0e34712b 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -4165,8 +4165,11 @@ tu_init_msrtss_attachments(struct tu_device *device,
+        */
+       vk_image_init(&device->vk, &images[i].vk, &image_info);
+ 
+-      TU_CALLX(device, tu_image_init)(device, &images[i], &image_info, DRM_FORMAT_MOD_INVALID, NULL,
+-                                      TU_IMAGE_ID_INTERNAL);
++      VkResult res = TU_CALLX(device, tu_image_init)(device, &images[i], &image_info,
++                                                     DRM_FORMAT_MOD_INVALID, NULL,
++                                                     TU_IMAGE_ID_INTERNAL);
++      if (res != VK_SUCCESS)
++         return res;
+ 
+       if (is_ds) {
+          depth_size = align64(depth_size, images[i].layout[0].base_align);
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index ac092eb63019..bfe41cb8be2b 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -795,6 +795,9 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          if (image->vk.mip_levels != 1 || image->vk.extent.depth != 1)
+             return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+ 
++         if (plane_layouts[i].rowPitch > UINT32_MAX)
++            return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
++
+          plane_layout.offset = plane_layouts[i].offset;
+          plane_layout.pitch = plane_layouts[i].rowPitch;
+          /* arrayPitch is intentionally not consumed here. fdl6_layout_image
+@@ -839,10 +842,10 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+        * add offset manually for extra layouts for planes
+        */
+       if (!plane_layouts && i > 0) {
+-         uint32_t offset = ALIGN_POT(image->total_size, 4096);
+-         for (int i = 0; i < image->vk.mip_levels; i++) {
+-            layout->slices[i].offset += offset;
+-            layout->ubwc_slices[i].offset += offset;
++         uint64_t offset = align64(image->total_size, 4096);
++         for (int level = 0; level < image->vk.mip_levels; level++) {
++            layout->slices[level].offset += offset;
++            layout->ubwc_slices[level].offset += offset;
+          }
+          layout->size += offset;
+       }
+@@ -897,6 +900,9 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          image->vk.array_layers * sizeof(struct tu_subsampled_metadata);
+    }
+ 
++   if (image->total_size > UINT32_MAX)
++      return vk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++
+    return VK_SUCCESS;
+ }
+ TU_GENX(tu_image_init);
+-- 
+GitLab
+

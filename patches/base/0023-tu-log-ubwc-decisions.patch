@@ -1,0 +1,74 @@
+diff --git a/src/freedreno/vulkan/tu_image.cc b/src/freedreno/vulkan/tu_image.cc
+index ac092eb..1538704 100644
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -13,8 +13,9 @@
+
+ #include "util/format/u_format.h"
+ #include "util/u_atomic.h"
+ #include "util/u_debug.h"
++#include "util/log.h"
+ #include "vk_android.h"
+ #include "vk_debug_utils.h"
+ #include "vk_util.h"
+ #include "vk_ycbcr_conversion.h"
+@@ -616,8 +617,11 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+                       device->physical_device->info, pCreateInfo->samples,
+                       pCreateInfo->mipLevels, device->use_z24uint_s8uint))
+       ubwc_enabled = false;
+
++   const bool base_eligible = ubwc_enabled;
++   const bool base_linear = force_linear_tile;
++
+    /* Mutable images can be reinterpreted as any other compatible format.
+     * This is a problem with UBWC (compression for different formats is different),
+     * but also tiling ("swap" affects how tiled formats are stored in memory)
+     * Depth and stencil formats cannot be reintepreted as another format, and
+@@ -705,8 +709,10 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          }
+       }
+    }
+
++   const bool views_eligible = ubwc_enabled;
++
+    /* VK_EXT_image_compression_control: honor the application's request to
+     * disable compression for this image.
+     */
+    if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT) {
+@@ -831,8 +837,36 @@ tu_image_init(struct tu_device *device, struct tu_image *image,
+          assert(plane_layouts); /* can only fail with explicit layout */
+          return vk_error(device, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
+       }
+
++      static const bool log_ubwc = debug_get_bool_option("TU_LOG_UBWC", false);
++      if (log_ubwc) {
++         const char *reason;
++         if (layout->ubwc)
++            reason = force_ubwc ? "compressed modifier" : "eligible";
++         else if (i == 1 && image->vk.format == VK_FORMAT_D32_SFLOAT_S8_UINT)
++            reason = "separate stencil";
++         else if (modifier == DRM_FORMAT_MOD_LINEAR)
++            reason = "linear modifier";
++         else if (base_linear)
++            reason = "linear tiling required";
++         else if (image->vk.compr_flags & VK_IMAGE_COMPRESSION_DISABLED_EXT)
++            reason = "app disabled compression";
++         else if (TU_DEBUG(NOUBWC))
++            reason = "TU_DEBUG=noubwc";
++         else if ((image->vk.usage | image->vk.stencil_usage) & VK_IMAGE_USAGE_HOST_TRANSFER_BIT_EXT)
++            reason = "host transfer";
++         else if (!base_eligible)
++            reason = "format, usage or device restriction";
++         else if (!views_eligible)
++            reason = "mutable views";
++         else
++            reason = "layout fallback";
++
++         mesa_logi("TU_UBWC %ux%u %s plane=%u usage=0x%x flags=0x%x ubwc=%u (%s)",
++                   width0, height0, util_format_name(format), i, pCreateInfo->usage,
++                   pCreateInfo->flags, unsigned(layout->ubwc), reason);
++      }
+       if (TU_DEBUG(LAYOUT))
+          fdl_dump_layout(layout);
+
+       /* fdl6_layout can't take explicit offset without explicit pitch

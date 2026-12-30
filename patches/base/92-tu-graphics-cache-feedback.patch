@@ -1,0 +1,40 @@
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -1828,6 +1828,7 @@
+    nir_shader *post_link_nir[ARRAY_SIZE(nir)] = { NULL };
+    char *nir_initial_disasm[ARRAY_SIZE(stage_infos)] = { NULL };
+    bool cache_hit = false;
++   uint32_t cached_stages = 0;
+ 
+    struct tu_shader_key keys[ARRAY_SIZE(stage_infos)] = { };
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+@@ -2033,6 +2034,7 @@
+                cache_hit = false;
+                break;
+             }
++            cached_stages |= BITFIELD_BIT(stage);
+             application_cache_hit &= shader_application_cache_hit;
+          }
+       }
+@@ -2054,7 +2056,8 @@
+          cache_hit &= !!nir_shaders;
+       }
+ 
+-      if (application_cache_hit && builder->cache != builder->device->mem_cache) {
++      if (cache_hit && application_cache_hit &&
++          builder->cache != builder->device->mem_cache) {
+          pipeline_feedback.flags |=
+             VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT;
+       }
+@@ -2105,7 +2108,10 @@
+ 
+       for (mesa_shader_stage stage = MESA_SHADER_VERTEX; stage < ARRAY_SIZE(nir);
+            stage = static_cast<mesa_shader_stage>(stage + 1)) {
+-         if (!nir[stage])
++         /* A partial hit holds a reference already. Re-inserting that
++          * same object can serialize it to the disk cache again.
++          */
++         if (!nir[stage] || (cached_stages & BITFIELD_BIT(stage)))
+             continue;
+ 
+          shaders[stage] = tu_pipeline_cache_insert(builder->cache, shaders[stage]);

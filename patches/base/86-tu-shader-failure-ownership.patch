@@ -1,0 +1,158 @@
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3358,12 +3358,9 @@
+    struct tu_pvtmem_config pvtmem_config;
+ 
+    result = tu_setup_pvtmem(dev, shader, &pvtmem_config, pvtmem_size, per_wave);
+-   if (result != VK_SUCCESS) {
+-      mtx_lock(&dev->pipeline_mutex);
+-      tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
+-      mtx_unlock(&dev->pipeline_mutex);
++   /* The shader owns its suballocation even if scratch allocation fails. */
++   if (result != VK_SUCCESS)
+       return result;
+-   }
+ 
+    TU_RMV(cmd_buffer_suballoc_bo_create, dev, &shader->bo);
+    tu_cs_init_suballoc(&shader->cs, dev, &shader->bo);
+@@ -3561,7 +3558,7 @@
+ 
+    VkResult result = tu_upload_shader(dev, shader);
+    if (result != VK_SUCCESS) {
+-      vk_free(&dev->vk.alloc, shader);
++      vk_pipeline_cache_object_unref(&dev->vk, &shader->base);
+       return NULL;
+    }
+ 
+@@ -3837,7 +3834,8 @@
+    shader->variant =
+       ir3_shader_create_variant(ir3_shader, ir3_key, executable_info);
+ 
+-   if (ir3_exceeds_safe_constlen(shader->variant)) {
++   const bool needs_safe = shader->variant && ir3_exceeds_safe_constlen(shader->variant);
++   if (needs_safe) {
+       struct ir3_shader_key safe_constlen_key = *ir3_key;
+       safe_constlen_key.safe_constlen = true;
+       shader->safe_const_variant =
+@@ -3846,6 +3844,10 @@
+    }
+ 
+    ir3_shader_destroy(ir3_shader);
++   if (!shader->variant || (needs_safe && !shader->safe_const_variant)) {
++      vk_pipeline_cache_object_unref(&dev->vk, &shader->base);
++      return vk_errorf(dev, VK_ERROR_UNKNOWN, "IR3 failed to compile a shader variant");
++   }
+ 
+    shader->view_mask = key->multiview_mask;
+ 
+@@ -3914,7 +3916,7 @@
+ 
+    VkResult result = tu_upload_shader(dev, shader);
+    if (result != VK_SUCCESS) {
+-      vk_free(&dev->vk.alloc, shader);
++      vk_pipeline_cache_object_unref(&dev->vk, &shader->base);
+       return result;
+    }
+ 
+@@ -4229,9 +4231,7 @@
+    for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+         stage < MESA_SHADER_MESH_STAGES;
+         stage = static_cast<mesa_shader_stage>(stage + 1)) {
+-      if (shaders[stage]) {
+-         tu_shader_destroy(device, shaders[stage]);
+-      }
++      /* The caller owns both cache hits and newly created shaders. */
+       if (nir_out && nir_out[stage]) {
+          ralloc_free(nir_out[stage]);
+       }
+@@ -4310,7 +4310,7 @@
+    mtx_unlock(&dev->pipeline_mutex);
+ 
+    if (result != VK_SUCCESS) {
+-      vk_free(&dev->vk.alloc, shader);
++      vk_pipeline_cache_object_unref(&dev->vk, &shader->base);
+       return result;
+    }
+ 
+@@ -4353,6 +4353,8 @@
+       ir3_shader_from_nir(dev->compiler, fs_b.shader, &options);
+    (*shader)->variant = ir3_shader_create_variant(ir3_shader, &key, false);
+    ir3_shader_destroy(ir3_shader);
++   if (!(*shader)->variant)
++      return vk_errorf(dev, VK_ERROR_UNKNOWN, "IR3 failed to compile the empty FS");
+ 
+    return tu_upload_shader(dev, *shader);
+ }
+@@ -4451,12 +4453,16 @@
+ tu_shader_destroy(struct tu_device *dev,
+                   struct tu_shader *shader)
+ {
+-   tu_cs_finish(&shader->cs);
+-   TU_RMV(resource_destroy, dev, &shader->bo);
+-
+-   mtx_lock(&dev->pipeline_mutex);
+-   tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
+-   mtx_unlock(&dev->pipeline_mutex);
++   if (shader->cs.device) {
++      tu_cs_finish(&shader->cs);
++      TU_RMV(resource_destroy, dev, &shader->bo);
++   }
++
++   if (shader->bo.bo) {
++      mtx_lock(&dev->pipeline_mutex);
++      tu_suballoc_bo_free(&dev->pipeline_suballoc, &shader->bo);
++      mtx_unlock(&dev->pipeline_mutex);
++   }
+ 
+    if (shader->pvtmem_bo)
+       tu_bo_finish(dev, shader->pvtmem_bo);
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -2063,7 +2063,8 @@
+    if (!cache_hit) {
+       if (builder->create_flags &
+           VK_PIPELINE_CREATE_2_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT_KHR) {
+-         return VK_PIPELINE_COMPILE_REQUIRED;
++         result = VK_PIPELINE_COMPILE_REQUIRED;
++         goto fail;
+       }
+ 
+       result = tu_compile_shaders(builder->device,
+@@ -2085,6 +2086,12 @@
+       if (retain_nir) {
+          nir_shaders =
+             tu_nir_shaders_init(builder->device, &nir_blake3, sizeof(nir_blake3));
++         if (!nir_shaders) {
++            for (auto *retained : post_link_nir)
++               ralloc_free(retained);
++            result = VK_ERROR_OUT_OF_HOST_MEMORY;
++            goto fail;
++         }
+          for (mesa_shader_stage stage = MESA_SHADER_VERTEX;
+               stage < ARRAY_SIZE(nir); stage = static_cast<mesa_shader_stage>(stage + 1)) {
+             if (!post_link_nir[stage])
+@@ -2235,6 +2242,13 @@
+    return VK_SUCCESS;
+ 
+ fail:
++   /* A partial lookup also holds references. Never directly destroy an
++    * object which another pipeline or the cache may still own.
++    */
++   for (auto *shader : shaders) {
++      if (shader)
++         vk_pipeline_cache_object_unref(&builder->device->vk, &shader->base);
++   }
+    if (nir_shaders)
+       vk_pipeline_cache_object_unref(&builder->device->vk,
+                                      &nir_shaders->base);
+@@ -5189,6 +5203,10 @@
+       nir_shader *nir = tu_spirv_to_nir(dev, pipeline_mem_ctx, flags,
+                                         stage_info, &key, MESA_SHADER_COMPUTE);
+ 
++      if (!nir) {
++         result = VK_ERROR_OUT_OF_HOST_MEMORY;
++         goto fail;
++      }
+       nir_initial_disasm = executable_info ?
+          nir_shader_as_str(nir, pipeline->base.executables_mem_ctx) : NULL;
+ 

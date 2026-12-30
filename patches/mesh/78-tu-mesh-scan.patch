@@ -1,0 +1,94 @@
+--- a/src/freedreno/vulkan/tu_mesh.cc
++++ b/src/freedreno/vulkan/tu_mesh.cc
+@@ -1024,35 +1024,64 @@
+
+    nir_store_var(b, start, nir_imm_int(b, 0), 0x1);
+    setup_range_loop(b, &s, start, false);
+-   nir_store_array_var(b, sums, t, nir_load_var(b, start), 0x1);
+-   emit_workgroup_barrier(b);
+-
+-   nir_push_if(b, nir_ieq_imm(b, t, 0));
+-   {
+-      nir_variable *i = nir_local_variable_create(b->impl, glsl_uint_type(), "i");
+-      nir_variable *sum = nir_local_variable_create(b->impl, glsl_uint_type(), "sum");
+-      nir_store_var(b, i, nir_imm_int(b, 0), 0x1);
+-      nir_store_var(b, sum, nir_imm_int(b, 0), 0x1);
+-
+-      nir_loop *loop = nir_push_loop(b);
++   if (debug_get_bool_option("TU_MESH_PARALLEL_SCAN", true)) {
++      /* Inclusive scan in local invocation order. Different waves may
++       * advance independently, so alternate shared arrays between rounds.
++       * The barrier before each read also protects the previous readers
++       * from reuse of their array in the following round.
++       */
++      const unsigned n = TU_MESH_SETUP_WORKGROUP_SIZE;
++      nir_variable *scratch = nir_variable_create(
++         b->shader, nir_var_mem_shared, glsl_array_type(glsl_uint_type(), n, 4),
++         "scan_scratch");
++      nir_def *own = nir_load_var(b, start);
++      nir_def *sum = own;
++      for (unsigned step = 1, round = 0; step < n; step *= 2, round++) {
++         nir_variable *buf = (round & 1) ? scratch : sums;
++         nir_store_array_var(b, buf, t, sum, 0x1);
++         emit_workgroup_barrier(b);
++         nir_def *idx = nir_isub(b, nir_umax(b, t, nir_imm_int(b, step)),
++                                 nir_imm_int(b, step));
++         nir_def *other = nir_load_array_var(b, buf, idx);
++         sum = nir_iadd(b, sum, nir_bcsel(b, nir_ult_imm(b, t, step),
++                                         nir_imm_int(b, 0), other));
++      }
++      nir_store_var(b, start, nir_isub(b, sum, own), 0x1);
++      nir_push_if(b, nir_ieq_imm(b, t, n - 1));
++      nir_store_array_var_imm(b, sums, n, sum, 0x1);
++      nir_pop_if(b, NULL);
++      emit_workgroup_barrier(b);
++   } else {
++      nir_store_array_var(b, sums, t, nir_load_var(b, start), 0x1);
++      emit_workgroup_barrier(b);
++
++      nir_push_if(b, nir_ieq_imm(b, t, 0));
+       {
+-         nir_def *i_v = nir_load_var(b, i);
+-         nir_break_if(b, nir_uge_imm(b, i_v, TU_MESH_SETUP_WORKGROUP_SIZE));
+-         nir_def *sum_v = nir_load_var(b, sum);
+-         nir_def *v = nir_load_array_var(b, sums, i_v);
+-         nir_store_array_var(b, sums, i_v, sum_v, 0x1);
+-         nir_store_var(b, sum, nir_iadd(b, sum_v, v), 0x1);
+-         nir_store_var(b, i, nir_iadd_imm(b, i_v, 1), 0x1);
++         nir_variable *i = nir_local_variable_create(b->impl, glsl_uint_type(), "i");
++         nir_variable *sum = nir_local_variable_create(b->impl, glsl_uint_type(), "sum");
++         nir_store_var(b, i, nir_imm_int(b, 0), 0x1);
++         nir_store_var(b, sum, nir_imm_int(b, 0), 0x1);
++
++         nir_loop *loop = nir_push_loop(b);
++         {
++            nir_def *i_v = nir_load_var(b, i);
++            nir_break_if(b, nir_uge_imm(b, i_v, TU_MESH_SETUP_WORKGROUP_SIZE));
++            nir_def *sum_v = nir_load_var(b, sum);
++            nir_def *v = nir_load_array_var(b, sums, i_v);
++            nir_store_array_var(b, sums, i_v, sum_v, 0x1);
++            nir_store_var(b, sum, nir_iadd(b, sum_v, v), 0x1);
++            nir_store_var(b, i, nir_iadd_imm(b, i_v, 1), 0x1);
++         }
++         nir_pop_loop(b, loop);
++
++         nir_store_array_var_imm(b, sums, TU_MESH_SETUP_WORKGROUP_SIZE,
++                                 nir_load_var(b, sum), 0x1);
+       }
+-      nir_pop_loop(b, loop);
+-
+-      nir_store_array_var_imm(b, sums, TU_MESH_SETUP_WORKGROUP_SIZE,
+-                              nir_load_var(b, sum), 0x1);
+-   }
+-   nir_pop_if(b, NULL);
+-   emit_workgroup_barrier(b);
+-
+-   nir_store_var(b, start, nir_load_array_var(b, sums, t), 0x1);
++      nir_pop_if(b, NULL);
++      emit_workgroup_barrier(b);
++
++      nir_store_var(b, start, nir_load_array_var(b, sums, t), 0x1);
++   }
+    setup_range_loop(b, &s, start, true);
+
+    nir_def *total = nir_load_array_var_imm(b, sums, TU_MESH_SETUP_WORKGROUP_SIZE);

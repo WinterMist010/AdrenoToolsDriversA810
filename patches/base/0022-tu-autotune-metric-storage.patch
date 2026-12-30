@@ -1,0 +1,150 @@
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index c437f13..9115abe 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -119,6 +119,8 @@ struct PACKED tu_autotune::config_t {
+
+    constexpr void update_metric_flags()
+    {
++      /* Disabling a modifier must also retire its metrics. */
++      metric_flags = 0;
+       /* Note: Always keep in sync with rp_history to prevent UB. */
+       if (algo == algorithm::BANDWIDTH) {
+          metric_flags |= static_cast<uint8_t>(metric_flag::SAMPLES);
+@@ -545,14 +547,22 @@ struct tu_autotune::rp_entry {
+    rp_entry(rp_entry &&) = delete;
+    rp_entry &operator=(rp_entry &&) = delete;
+
++   bool ready() const { return map != nullptr; }
++
+    void allocate(bool sysmem, uint32_t tile_count)
+    {
+       this->sysmem = sysmem;
+       this->tile_count = tile_count;
+-      size_t total_size = sizeof(rp_gpu_data) + (tile_count * sizeof(tile_gpu_data));
++      /* Sample accumulation uses shared fields in rp_gpu_data even
++       * when each tile emits sample events. Only TS_TILE indexes the tail.
++       */
++      const uint64_t timed_tiles = config.test(metric_flag::TS_TILE) ? tile_count : 0;
++      const uint64_t total_size = sizeof(rp_gpu_data) + timed_tiles * sizeof(tile_gpu_data);
++      if (total_size > UINT32_MAX)
++         return;
+
+       std::scoped_lock lock(device->autotune->suballoc_mutex);
+-      VkResult result = tu_suballoc_bo_alloc(&bo, &device->autotune->suballoc, total_size, alignof(rp_gpu_data));
++      VkResult result = tu_suballoc_bo_alloc(&bo, &device->autotune->suballoc, uint32_t(total_size), alignof(rp_gpu_data));
+       if (result != VK_SUCCESS) {
+          mesa_loge("Failed to allocate BO for autotune rp_entry: %u", result);
+          return;
+@@ -571,7 +581,7 @@ struct tu_autotune::rp_entry {
+    tile_gpu_data &get_tile_gpu_data(uint32_t tile_index)
+    {
+       assert(map);
+-      assert(tile_index < tile_count);
++      assert(config.test(metric_flag::TS_TILE) && tile_index < tile_count);
+       uint64_t offset = tile_gpu_data::offset(tile_index);
+       return *reinterpret_cast<tile_gpu_data *>(map + offset);
+    }
+@@ -1004,6 +1014,8 @@ template <typename T = double> class adaptive_average {
+       /* Use fast if it's close to slow (normal variation).
+        * Use slow if fast deviates too much (likely a spike).
+        */
++      if (s == 0)
++         return T {};
+       double deviation = std::abs(f - s) / s;
+       return (deviation < deviationThreshold) ? f : s + (f - s) * deviationThreshold;
+    }
+@@ -1206,7 +1218,7 @@ struct tu_autotune::rp_history {
+                   sysmem_ema.count >= MIN_LOCK_DURATION_COUNT && gmem_ema.count >= MIN_LOCK_DURATION_COUNT;
+                uint64_t min_avg = MIN2(avg_sysmem, avg_gmem);
+                uint64_t max_avg = MAX2(avg_sysmem, avg_gmem);
+-               uint64_t percent_diff = (100 * (max_avg - min_avg)) / min_avg;
++               uint64_t percent_diff = min_avg ? (100 * (max_avg - min_avg)) / min_avg : 0;
+
+                if (has_resolved && enough_samples && max_avg >= MIN_LOCK_THRESHOLD &&
+                    percent_diff >= LOCK_PERCENT_DIFF && (now - winning_since_ts) >= LOCK_TIME_WINDOW_NS) {
+@@ -1369,12 +1381,13 @@ struct tu_autotune::rp_history {
+       if (entry_config.test(metric_flag::SAMPLES) && at_config.is_enabled(algorithm::BANDWIDTH))
+          bandwidth.update(entry.get_samples_passed());
+       if (entry_config.test(metric_flag::TS)) {
++         const uint64_t duration = entry.get_rp_duration();
++         if (!duration)
++            return;
+          if (entry.sysmem) {
+-            uint64_t rp_duration = entry.get_rp_duration();
+-
+-            sysmem_rp_average.add(rp_duration);
++            sysmem_rp_average.add(duration);
+          } else {
+-            gmem_rp_average.add(entry.get_rp_duration());
++            gmem_rp_average.add(duration);
+
+             if (entry_config.test(metric_flag::TS_TILE) && at_config.test(mod_flag::PREEMPT_OPTIMIZE))
+                preempt_optimize.update_gmem(*this, entry.get_max_tile_duration());
+@@ -1580,8 +1593,10 @@ tu_autotune::process_entries()
+
+       process_batch_preempt_data(*batch);
+
+-      for (auto &entry : batch->entries)
+-         entry->history->process(*entry, *this);
++      for (auto &entry : batch->entries) {
++         if (entry->ready())
++            entry->history->process(*entry, *this);
++      }
+
+       batch->mark_inactive();
+       active_batches.pop_front();
+@@ -2082,7 +2097,7 @@ tu_autotune::init_renderpass(rp_ctx_t rp_ctx, bool sysmem, uint32_t tile_count)
+ void
+ tu_autotune::begin_renderpass(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_t rp_ctx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    rp_ctx->emit_rp_start(cmd, cs);
+@@ -2091,7 +2106,7 @@ tu_autotune::begin_renderpass(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ct
+ void
+ tu_autotune::begin_binning(struct tu_cs *cs, rp_ctx_t rp_ctx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    assert(!rp_ctx->sysmem);
+@@ -2102,7 +2117,7 @@ tu_autotune::begin_binning(struct tu_cs *cs, rp_ctx_t rp_ctx)
+ void
+ tu_autotune::end_binning(struct tu_cs *cs, rp_ctx_t rp_ctx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    assert(!rp_ctx->sysmem);
+@@ -2113,7 +2128,7 @@ tu_autotune::end_binning(struct tu_cs *cs, rp_ctx_t rp_ctx)
+ void
+ tu_autotune::end_renderpass(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_t rp_ctx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    rp_ctx->emit_rp_end(cmd, cs);
+@@ -2124,7 +2139,7 @@ tu_autotune::end_renderpass(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_
+ void
+ tu_autotune::begin_tile(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_t rp_ctx, uint32_t tile_idx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    rp_ctx->emit_tile_start(cmd, cs, tile_idx);
+@@ -2133,7 +2148,7 @@ tu_autotune::begin_tile(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_t rp
+ void
+ tu_autotune::end_tile(struct tu_cmd_buffer *cmd, struct tu_cs *cs, rp_ctx_t rp_ctx, uint32_t tile_idx)
+ {
+-   if (!rp_ctx)
++   if (!rp_ctx || !rp_ctx->ready())
+       return;
+
+    rp_ctx->emit_tile_end(cmd, cs, tile_idx);

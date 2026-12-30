@@ -24,8 +24,8 @@ tiny-GMEM parts change behaviour:
     gmem_bandwidth = gmem_bandwidth * gmem_margin_percent / 100
 
   * gmem_tile_overhead_bytes (default 0 = upstream): fixed per-tile
-    CP/VSC cost in bytes, scaled by the pass' actual tile count and
-    layer/view count. A810/812 use 8192 bytes.
+    CP/VSC cost in bytes, charged once per tile traversal.
+    Attachment bytes already account for layers and views. A810/812 use 8192 bytes.
   * gmem_margin_percent (100, or 0 = unset, means upstream): blunt
     uniform margin on the GMEM estimate, for quick on-device sweeps.
     a8xx_810 sets the neutral 100; the sketched 135 can be tried with
@@ -83,30 +83,32 @@ MODEL_OLD = (
     "\n"
     "         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;\n"
 )
-MODEL_NEW = (
-    "         gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;\n"
-    "\n"
-    "         /* A81X perf: tiny-GMEM parts pay a fixed per-tile cost (VSC\n"
-    "          * restart, overflow test, render-mode transition, per-tile\n"
-    "          * state) that the flat 10% uplift cannot model. Charge GMEM\n"
-    "          * mode for it, scaled by the actual tile count, plus an\n"
-    "          * optional uniform margin. 0 / 100 keep upstream behaviour\n"
-    "          * on every other part. See 63-autotune-gmem-tile-overhead.py.\n"
-    "          */\n"
-    "         if (gmem_tile_overhead && cmd_state->tiling) {\n"
-    "            uint64_t tile_count =\n"
-    "               (uint64_t)cmd_state->tiling->vsc.tile_count.width *\n"
-    "               cmd_state->tiling->vsc.tile_count.height *\n"
-    "               MAX2(cmd_state->pass->num_views,\n"
-    "                    cmd_state->framebuffer->layers);\n"
-    "            gmem_bandwidth += tile_count * gmem_tile_overhead;\n"
-    "         }\n"
-    "         /* 0 means unset (C zero-init) - treat like 100. */\n"
-    "         if (gmem_margin_percent && gmem_margin_percent != 100)\n"
-    "            gmem_bandwidth = gmem_bandwidth * gmem_margin_percent / 100;\n"
-    "\n"
-    "         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;\n"
-)
+MODEL_NEW = """\
+         gmem_bandwidth = (gmem_bandwidth * 11 + total_draw_call_bandwidth) / 10;
+
+         /* tu_cmd_render_tiles walks the grid once across all layers.
+          * FDM passes bypass the bandwidth algorithm. Attachment traffic
+          * already scales with views and layers in pass_pixel_count.
+          */
+         if (gmem_tile_overhead && cmd_state->tiling) {
+            const auto &grid = cmd_state->tiling->vsc.tile_count;
+            const uint64_t tiles = uint64_t(grid.width) * grid.height;
+            uint64_t extra;
+            if (__builtin_mul_overflow(tiles, gmem_tile_overhead, &extra) ||
+                __builtin_add_overflow(gmem_bandwidth, extra, &gmem_bandwidth))
+               gmem_bandwidth = UINT64_MAX;
+         }
+
+         /* Scale without wrapping large user overrides. Zero means unset. */
+         if (gmem_margin_percent && gmem_margin_percent != 100) {
+            const uint64_t tail = (gmem_bandwidth % 100) * gmem_margin_percent / 100;
+            if (__builtin_mul_overflow(gmem_bandwidth / 100, gmem_margin_percent, &gmem_bandwidth) ||
+                __builtin_add_overflow(gmem_bandwidth, tail, &gmem_bandwidth))
+               gmem_bandwidth = UINT64_MAX;
+         }
+
+         bool select_sysmem = sysmem_bandwidth <= gmem_bandwidth;
+"""
 
 CALL_OLD = (
     "   if (config.is_enabled(algorithm::BANDWIDTH))\n"

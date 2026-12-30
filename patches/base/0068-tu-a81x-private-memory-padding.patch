@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: A810 driver audit <a810-audit@localhost>
+Date: Sun, 13 Dec 2026 12:00:00 +0700
+Subject: [PATCH] tu: keep A81x scratch padding separate from topology
+
+Retain the previous two-stride allocation on the single-CCU A81x
+record. Use FD_DEV_FEATURES=extra_pvtmem=0 for comparison.
+
+Generated-by: LLM
+---
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -3171,8 +3171,12 @@
+                1 << 12);
+       if (per_wave && FD_QUIRK(dev->physical_device->info, QCTDD10982019_double_pvtmem_size))
+          per_sp_size *= 2;
++      /* Keep the original A81x scratch allocation as a precaution without
++       * changing SP counts used elsewhere or the programmed per-SP stride.
++       */
++      const struct fd_dev_info *info = dev->physical_device->info;
+       const uint64_t total_size =
+-         (uint64_t) dev->physical_device->info->num_sp_cores * per_sp_size;
++         (uint64_t) (info->num_sp_cores + info->props.extra_pvtmem) * per_sp_size;
+ 
+       struct tu_bo *bo;
+       VkResult result = tu_bo_init_new(dev, NULL, &bo, total_size,

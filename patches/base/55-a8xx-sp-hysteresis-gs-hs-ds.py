@@ -1,19 +1,6 @@
 #!/usr/bin/env python3
 # From: Vauzi-17 (methodology), extended
-"""A8XX: complete the Shader-Processor hysteresis set (HS/DS/GS).
-
-54-a8xx-sp-hysteresis.py initialises PS/VS/CS. The A8xx register file also
-defines SP_HS_HYSTERESIS (0xa83e), SP_DS_HYSTERESIS (0xa866) and
-SP_GS_HYSTERESIS (0xa897) with the same a8xx_sp_xs_hysteresis type, and
-a6xx.xml notes "UMD needs to write [these] in some cases".
-
-Leaving them at 0 lets the HS/DS/GS ALU clusters power-gate between draws the
-same way PS/VS/CS used to, which costs wake-up latency in tessellation- and
-geometry-heavy workloads (common in Switch/PC emulation).
-
-Runs from the Mesa source root. Idempotent; warns and skips if the anchor
-moved (upstream refactor) so it can never fail the build.
-"""
+"""Extend patch 54 to HS/DS/GS before patch 56 selects device values."""
 import sys
 
 NAME = "55-a8xx-sp-hysteresis-gs-hs-ds.py"

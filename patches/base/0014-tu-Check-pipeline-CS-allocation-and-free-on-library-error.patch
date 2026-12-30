@@ -15,20 +15,22 @@ pipeline object on OOM.  Free it.
 
 From the A8XX codepath audit (whitebelyash/mesa-unified#12).
 
----
-  src/freedreno/vulkan/tu_pipeline.cc | 11 +++++------
-  1 file changed, 5 insertions(+), 6 deletions(-)
+Release the already acquired shader references and executable storage
+on CS failure too, as on the preceding compile failure path.
 
+Generated-by: LLM
+---
 diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
 index 02fdac235a1..00e3ed170dc 100644
 --- a/src/freedreno/vulkan/tu_pipeline.cc
 +++ b/src/freedreno/vulkan/tu_pipeline.cc
-@@ -4716,16 +4716,14 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
+@@ -4716,16 +4716,15 @@ tu_pipeline_builder_build(struct tu_pipeline_builder *builder,
  
     result = tu_pipeline_allocate_cs(builder->device, *pipeline,
                                      &builder->layout, builder, NULL);
 -
 +   if (result != VK_SUCCESS) {
++      tu_pipeline_finish(*pipeline, builder->device, builder->alloc);
 +      vk_object_free(&builder->device->vk, builder->alloc, *pipeline);
 +      return result;
 +   }
