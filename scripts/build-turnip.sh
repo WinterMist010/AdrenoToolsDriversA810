@@ -8,7 +8,10 @@ workdir="$(realpath -m "${1:-$base_workdir/turnip_workdir}")"
 srcdir="$workdir/mesa-$variant"
 ndkver=android-ndk-r29
 ndk="$workdir/$ndkver/toolchains/llvm/prebuilt/linux-x86_64/bin"
-sdkver=36
+# Mesa uses the platform SDK to filter Vulkan extensions under ANDROID_STRICT.
+# Only the compiler target needs to fit the wrappers shipped by the NDK.
+mesa_platform_sdk=36
+sdkver="$mesa_platform_sdk"
 BUILD_VERSION="${BUILD_VERSION:-$(date +%Y%m%d)}"
 ALLOW_FUZZY="${ALLOW_FUZZY:-0}"
 PY_IDEMPOTENCY_CHECK="${PY_IDEMPOTENCY_CHECK:-0}"
@@ -106,7 +109,7 @@ resolve_sdkver(){
     if [ -f "$platforms" ]; then
         max="$(sed -n 's/.*"max"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$platforms" | head -n1)"
         if [ -n "$max" ] && [ "$sdkver" -gt "$max" ] 2>/dev/null; then
-            echo -e "$red - Requested Android API $sdkver exceeds $ndkver (max $max); using $max $nocolor"
+            echo "Using $ndkver compiler API $max, keeping Mesa platform SDK $mesa_platform_sdk"
             sdkver="$max"
         fi
     fi
@@ -337,7 +340,7 @@ EOF
             -Dvulkan-beta=true \
             -Dfreedreno-kmds=kgsl \
             -Degl=disabled \
-            -Dplatform-sdk-version="$sdkver" \
+            -Dplatform-sdk-version="$mesa_platform_sdk" \
             -Dandroid-libbacktrace=disabled \
             --reconfigure
 
