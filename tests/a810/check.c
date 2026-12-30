@@ -39,6 +39,7 @@ static VkShaderModule load_shader(PFN_vkCreateShaderModule CreateShaderModule, V
 }
 
 #include "draw.h"
+#include "bandwidth.h"
 #include "render.h"
 
 int main(int argc, char **argv)
@@ -73,6 +74,13 @@ int main(int argc, char **argv)
     }
     REQUIRE(get && create);
     VkApplicationInfo app = {INIT(APPLICATION_INFO), .pApplicationName="a810-check", .apiVersion=VK_API_VERSION_1_3};
+    // Exercise Mesa's engine-specific configuration with the same native draws.
+    const char *engine = getenv("A810_ENGINE");
+    if (engine && *engine) {
+        REQUIRE(!strcmp(engine, "DXVK") || !strcmp(engine, "vkd3d-proton"));
+        app.pEngineName = engine;
+        printf("Synthetic engine name=%s (native Vulkan)\n", engine);
+    }
     VkInstanceCreateInfo ci = {INIT(INSTANCE_CREATE_INFO), .pApplicationInfo=&app};
     VK(create(&ci, NULL, &instance));
     LOAD(EnumeratePhysicalDevices); LOAD(GetPhysicalDeviceProperties2);
@@ -96,7 +104,9 @@ int main(int argc, char **argv)
     VkPhysicalDeviceSubgroupSizeControlFeatures control = {INIT(PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES)};
     const int compare = getenv("A810_COMPARE") && !strcmp(getenv("A810_COMPARE"), "1");
     const int draw = getenv("A810_DRAW") && !strcmp(getenv("A810_DRAW"), "1");
-    const int graphics = draw || (getenv("A810_GRAPHICS") && !strcmp(getenv("A810_GRAPHICS"), "1"));
+    const int bandwidth = getenv("A810_BANDWIDTH") && !strcmp(getenv("A810_BANDWIDTH"), "1");
+    REQUIRE(!bandwidth || !draw);
+    const int graphics = bandwidth || draw || (getenv("A810_GRAPHICS") && !strcmp(getenv("A810_GRAPHICS"), "1"));
     VkPhysicalDeviceDynamicRenderingFeatures dynamic = {INIT(PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES)};
     if (graphics) control.pNext = &dynamic;
     VkPhysicalDeviceFeatures2 features = {INIT(PHYSICAL_DEVICE_FEATURES_2), .pNext=&control};
@@ -132,6 +142,7 @@ int main(int argc, char **argv)
     GetDeviceQueue(dev, family, 0, &queue);
     VkBufferCreateInfo bi = {INIT(BUFFER_CREATE_INFO), .size=bytes, .usage=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT};
     if (graphics) bi.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    if (bandwidth) bi.size = bw_width * bw_height * 4;
     if (draw) {
         bi.usage |= VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
         bi.size += draw_bytes;
@@ -146,13 +157,24 @@ int main(int argc, char **argv)
     uint32_t i = 0;
     while (i < mem.memoryTypeCount && (!(req.memoryTypeBits & (1u<<i)) ||
            (mem.memoryTypes[i].propertyFlags & flags) != flags)) ++i;
+    // Avoid streaming hundreds of full images through an uncached CPU mapping.
+    // Only the bandwidth probe uses this buffer exclusively for readback.
+    if (bandwidth) {
+        const uint32_t cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        for (uint32_t j = 0; j < mem.memoryTypeCount; ++j) {
+            if ((req.memoryTypeBits & (1u << j)) && (mem.memoryTypes[j].propertyFlags & cached) == cached) {
+                i = j;
+                break;
+            }
+        }
+    }
     REQUIRE(i < mem.memoryTypeCount);
     VkMemoryAllocateInfo ai = {INIT(MEMORY_ALLOCATE_INFO), .allocationSize=req.size, .memoryTypeIndex=i};
     VkDeviceMemory alloc;
     VK(AllocateMemory(dev, &ai, NULL, &alloc));
     VK(BindBufferMemory(dev, buf, alloc, 0));
     void *mapped;
-    VK(MapMemory(dev, alloc, 0, bi.size, 0, &mapped));
+    VK(MapMemory(dev, alloc, 0, VK_WHOLE_SIZE, 0, &mapped));
     VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
     VkDescriptorSetLayoutCreateInfo li = {INIT(DESCRIPTOR_SET_LAYOUT_CREATE_INFO), .bindingCount=1, .pBindings=&binding};
     VkDescriptorSetLayout sets;
@@ -186,11 +208,12 @@ int main(int argc, char **argv)
            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, 0, &format));
         int msaa = !!(format.sampleCounts & VK_SAMPLE_COUNT_4_BIT);
         if (!msaa) puts("4x resolve SKIP unsupported format sample count");
-        check_rendering(get, instance, dev, queue, commands, cmd, &mem, buf, mapped, msaa, compare, draw);
+        check_rendering(get, instance, dev, queue, commands, cmd, &mem, buf, mapped, msaa, compare,
+                        draw, bandwidth, alloc, queues[family].timestampValidBits, p->limits.timestampPeriod);
     }
     const uint32_t cases[][3] = {{16,1,0}, {32,1,0}, {48,1,0}, {64,1,0}, {16,256,0}, {16,1,32}, {16,1,64}};
-    unsigned passed = 0;
-    for (unsigned c = 0; c < sizeof(cases)/sizeof(cases[0]); ++c) {
+    unsigned passed = bandwidth;
+    for (unsigned c = 0; !bandwidth && c < sizeof(cases)/sizeof(cases[0]); ++c) {
         uint32_t kb = cases[c][0], size = cases[c][2];
         printf("sharedKiB=%u privateWords=%u requested=%u ", kb, cases[c][1], size);
         if (compare && kb > 32) {

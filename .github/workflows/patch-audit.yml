@@ -65,6 +65,7 @@ jobs:
 
         if [[ "${{ matrix.variant }}" == upstream ]]; then
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-a810.py" -p "$RUNNER_TEMP"
+          python3 "$GITHUB_WORKSPACE/.github/scripts/check-ahb.py"
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-bandwidth.py"
           python3 "$GITHUB_WORKSPACE/.github/scripts/check-kgsl-power.py"
           for patch in "$GITHUB_WORKSPACE"/patches/{shared,waves}/*.patch; do
@@ -109,7 +110,7 @@ jobs:
       if: matrix.variant == 'upstream'
       run: ANDROID_NDK_HOME="$PWD/turnip_workdir/android-ndk-r29" bash tests/a810/build.sh
 
-    - name: Verify indexed draw probe on software Vulkan
+    - name: Verify indexed draw and bandwidth probes on software Vulkan
       if: matrix.variant == 'upstream'
       run: |
         sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
@@ -121,6 +122,7 @@ jobs:
         echo 'software graphics=1 compare=1 draw=1 power=default' > host.txt
         VK_DRIVER_FILES="${icds[0]}" A810_DRAW=1 A810_COMPARE=1 ./check-host >> host.txt
         python3 summarize.py host.txt > host.csv
+        VK_DRIVER_FILES="${icds[0]}" A810_BANDWIDTH=1 ./check-host
 
     - name: Build fork (-N)
       if: matrix.variant == 'fork'

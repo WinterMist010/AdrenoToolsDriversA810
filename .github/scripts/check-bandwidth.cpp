@@ -1,5 +1,8 @@
 // Minimal host fixtures. The functions under test come from the patched Mesa tree.
 #include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <limits>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -9,8 +12,12 @@
 #include <vector>
 
 static bool enabled, dri_override;
+static const char *override_name;
 bool debug_get_bool_option(const char *, bool) { return enabled; }
-const char *os_get_option(const char *) { return dri_override ? "prefer_sysmem" : nullptr; }
+const char *os_get_option(const char *name)
+{
+   return dri_override || (override_name && !strcmp(name, override_name)) ? "prefer_sysmem" : nullptr;
+}
 
 enum chip { A8XX };
 enum event { FD_CCU_CLEAN_COLOR, FD_CCU_CLEAN_DEPTH, FD_CACHE_INVALIDATE,
@@ -51,6 +58,155 @@ template <chip> void tu6_emit_sysmem_resolve(tu_cmd_buffer *, tu_cs *cs, unsigne
 template <chip> void tu6_emit_sysmem_unresolve(tu_cmd_buffer *, tu_cs *cs, unsigned, unsigned, unsigned)
 { cs->packets.push_back(BLIT); }
 #include "resolve.inc"
+
+constexpr unsigned VK_FORMAT_R8G8B8A8_UNORM = 4, VK_IMAGE_ASPECT_COLOR_BIT = 1;
+constexpr unsigned VK_SAMPLE_COUNT_4_BIT = 4, VK_SAMPLE_COUNT_1_BIT = 1;
+struct tu_framebuffer { unsigned width, height, layers; };
+struct tu_cmd_state {
+   tu_render_pass *pass;
+   tu_framebuffer *framebuffer;
+   struct { unsigned drawcall_count, drawcall_bandwidth_per_sample_sum; } rp;
+   bool per_layer_render_area;
+   struct { struct { int x, y; } offset; struct { unsigned width, height; } extent; } render_areas[1];
+};
+#include "color.inc"
+
+#include "history.inc"
+
+// Run the same decision block as the driver. FALLBACK delegates to Mesa's
+// generic bandwidth estimate. A submission makes the previous result visible.
+enum class render_mode { SYSMEM, FALLBACK };
+struct History { bandwidth_algo bandwidth; };
+struct SampleEntry { uint32_t a810_blend_pixels = 0; };
+
+static render_mode decide(const tu_cmd_state *cmd_state, History &history,
+                          SampleEntry *entry, bool a810_blend_recovery)
+{
+   const auto *framebuffer = cmd_state->framebuffer;
+   auto **rp_ctx = &entry;
+   const bool a810_bandwidth = true;
+#include "decision.inc"
+   return render_mode::FALLBACK;
+}
+
+static void check_transition(tu_cmd_state &state)
+{
+   constexpr uint32_t pixels = 1280 * 720;
+   History control, candidate;
+   SampleEntry pending;
+   for (unsigned i = 0; i < 110; ++i) {
+      control.bandwidth.update(8 * pixels, 0, false);
+      candidate.bandwidth.update(8 * pixels, pixels, true);
+   }
+   for (unsigned i = 0; i < 110; ++i) {
+      SampleEntry old, next;
+      assert((decide(&state, control, &old, false) == render_mode::SYSMEM) == (i >= 40));
+      assert((decide(&state, candidate, &next, true) == render_mode::SYSMEM) == (i >= 4));
+      assert(old.a810_blend_pixels == 0 && next.a810_blend_pixels == pixels);
+      assert(control.bandwidth.samples() == candidate.bandwidth.samples());
+      if (i) {
+         control.bandwidth.update(pixels, 0, false);
+         candidate.bandwidth.update(pixels, pending.a810_blend_pixels, true);
+      }
+      pending = next;
+   }
+   // A short dip, missing signal, ineligible pass or high sample count
+   // must not establish light coverage. Exercise wraparound of a 32-bit count.
+   for (uint64_t reset : {uint64_t(0), uint64_t(pixels + 1), (uint64_t(1) << 32) + pixels}) {
+      for (int i = 0; i < 3; ++i)
+         candidate.bandwidth.update(pixels, pixels, true);
+      assert(candidate.bandwidth.recently_light());
+      candidate.bandwidth.update(reset, pixels, true);
+      for (int i = 0; i < 2; ++i)
+         candidate.bandwidth.update(pixels, pixels, true);
+      assert(!candidate.bandwidth.recently_light());
+      candidate.bandwidth.update(pixels, 0, true);
+      candidate.bandwidth.update(pixels, pixels, true);
+      assert(!candidate.bandwidth.recently_light());
+   }
+   History alternating;
+   for (unsigned i = 0; i < 256; ++i) {
+      alternating.bandwidth.update(i % 2 ? pixels : 8 * pixels, pixels, true);
+      assert(!alternating.bandwidth.recently_light());
+   }
+}
+
+static void check_color_policy()
+{
+   assert(tu_a810_bandwidth_enabled(0x44010000, nullptr, "") == enabled);
+   assert(tu_a810_bandwidth_enabled(0xffff44010000, "DXVK", "prefer_sysmem") == enabled);
+   assert(tu_a810_bandwidth_enabled(0x44010000, "vkd3d-proton", "prefer_sysmem") == enabled);
+   assert(!tu_a810_bandwidth_enabled(0x44010200, "DXVK", "prefer_sysmem"));
+   assert(!tu_a810_bandwidth_enabled(0x44030000, nullptr, "bandwidth"));
+   assert(!tu_a810_bandwidth_enabled(0x44010000, "DXVK", "prefer_gmem"));
+   assert(!tu_a810_bandwidth_enabled(0x44010000, nullptr, "prefer_sysmem"));
+   assert(!tu_a810_bandwidth_enabled(0x44010000, "DXVK", "profiled"));
+   for (const char *name : {"TU_AUTOTUNE_ALGO", "tu_autotune_algorithm", "TU_AUTOTUNE_FLAGS"}) {
+      override_name = name;
+      assert(!tu_a810_bandwidth_enabled(0x44010000, "DXVK", "prefer_sysmem"));
+   }
+   override_name = nullptr;
+
+   tu_render_pass pass{};
+   tu_framebuffer fb{1280, 720, 1};
+   tu_cmd_state state{&pass, &fb, {8, 32}, false, {{{0, 0}, {1280, 720}}}};
+   pass.subpass_count = pass.attachment_count = 1;
+   auto &sub = pass.subpasses[0];
+   sub.color_count = sub.resolve_count = 1;
+   sub.color_attachments[0].attachment = 0;
+   tu_subpass_attachment slot{};
+   sub.resolve_attachments = &slot;
+   auto &src = pass.attachments[0];
+   src = {VK_FORMAT_R8G8B8A8_UNORM, 4, 1, VK_IMAGE_ASPECT_COLOR_BIT, false, true};
+   const unsigned pixels = fb.width * fb.height;
+   assert(tu_a810_light_color(&state, pixels));
+   assert(!tu_a810_light_color(&state, 0));
+   assert(tu_a810_light_color(&state, pixels + pixels / 8));
+   assert(!tu_a810_light_color(&state, pixels + pixels / 8 + 1));
+   assert(!tu_a810_track_blend(&state));
+   state.rp.drawcall_bandwidth_per_sample_sum = 64;
+   assert(tu_a810_track_blend(&state));
+   check_transition(state);
+   assert(!tu_a810_heavy_blend(&fb, pixels * 4 - 1));
+   assert(tu_a810_heavy_blend(&fb, pixels * 4));
+   assert(tu_a810_light_color(&state, pixels));
+   assert(!tu_a810_light_color(&state, pixels * 8));
+   state.rp = {1, 4};
+   pass.attachment_count = 2;
+   src.samples = 4;
+   src.cpp = 16;
+   src.store = false;
+   pass.attachments[1] = {VK_FORMAT_R8G8B8A8_UNORM, 4, 1, 0, false, true};
+   assert(!tu_a810_discard_resolve(&state));
+   slot.attachment = 1;
+   assert(tu_a810_discard_resolve(&state));
+   assert(!tu_a810_light_color(&state, pixels));
+   src.store = true;
+   assert(!tu_a810_discard_resolve(&state));
+   src.store = false;
+   auto reject = [&](auto &field, auto value) {
+      auto saved = field;
+      field = value;
+      assert(!tu_a810_discard_resolve(&state));
+      field = saved;
+   };
+   reject(src.samples, 2);
+   reject(src.clear_mask, 0);
+   reject(src.load, true);
+   reject(pass.attachments[1].store, false);
+   reject(sub.depth_stencil_attachment.attachment, 1);
+   reject(sub.color_attachments[0].attachment, VK_ATTACHMENT_UNUSED);
+   reject(sub.multiview_mask, 1);
+   reject(sub.color_count, 2);
+   reject(pass.subpass_count, 2);
+   reject(fb.layers, 2);
+   reject(state.rp.drawcall_count, 0);
+   reject(state.render_areas[0].extent.width, 1279);
+   reject(state.render_areas[0].offset.x, 1);
+   reject(state.per_layer_render_area, true);
+   fb.width = state.render_areas[0].extent.width = 64;
+   assert(!tu_a810_discard_resolve(&state));
+}
 
 static void check_resolves()
 {
@@ -223,6 +379,7 @@ int main(int argc, char **argv)
 {
    assert(argc == 2);
    enabled = std::string_view(argv[1]) == "on";
+   check_color_policy();
    check_resolves();
    check_stencil();
    check_metrics();

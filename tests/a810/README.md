@@ -2,6 +2,14 @@
 
 Start with the system driver and the updated **U**. Published V4U returned incorrect shared data at 48 KiB on A810. Use comparison mode for V4U. No root, system driver replacement or APK installation is needed. Use an Android arm64 phone with Vulkan 1.3, a Bash host with adb, unzip and sha256sum, and an authorized USB debugging connection. Close other GPU-heavy apps and save your work before experimental runs. Stop if the screen freezes, the GPU resets or the phone gets hot.
 
+## 720p bandwidth probe
+
+Use [these build and run commands](BANDWIDTH.md#reproduce) for the current
+A810 bandwidth comparison. The probe checks every pixel of six render passes
+and reports GPU timestamps. The earlier [bandwidth comparison](#bandwidth-comparison)
+below refers to the historical base patches. Use the separate
+[game test guide](GAME-TESTS.md) for Winlator and emulators.
+
 ## Compute probe
 
 In the unpacked kit directory run these commands. Leave each driver ZIP intact.
@@ -212,7 +220,7 @@ cd turnip_workdir/a810-tests
 curl -fLO https://github.com/WinterMist010/AdrenoToolsDriversA810/releases/download/tu_v4U/Turnip-A81X-V4U.zip
 echo 'abb18e50eff537f370e8f789a9b1b4f4e260ca5722086915e8feb98144221ef4  Turnip-A81X-V4U.zip' | sha256sum -c -
 cp /tmp/Turnip-A81X-V{review-b8eba37,merge-audit}U.zip .
-sha256sum check check.spv draw.vert.spv draw.frag.spv run.sh summarize.py Turnip-A81X-V*.zip > SHA256SUMS
+sha256sum check check.spv draw.vert.spv draw.frag.spv bandwidth.vert.spv bandwidth.frag.spv run.sh summarize.py Turnip-A81X-V*.zip > SHA256SUMS
 ```
 
 For the historical bandwidth pair, run from the repository root with the same clean environment.

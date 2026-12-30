@@ -3,7 +3,8 @@
 static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, VkDevice dev,
                             VkQueue queue, VkCommandPool pool, VkCommandBuffer cmd,
                             const VkPhysicalDeviceMemoryProperties *memory,
-                            VkBuffer output, void *mapped, int msaa, int compare, int draw)
+                            VkBuffer output, void *mapped, int msaa, int compare, int draw,
+                            int bandwidth, VkDeviceMemory readback, uint32_t timestamp_bits, float timestamp_period)
 {
     LOAD(CreateImage); LOAD(GetImageMemoryRequirements); LOAD(AllocateMemory);
     LOAD(BindImageMemory); LOAD(CreateImageView); LOAD(BeginCommandBuffer);
@@ -13,6 +14,7 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
     LOAD(DestroyImage); LOAD(FreeMemory);
     enum { side = 64 };
     _Static_assert(side * side * 4 == bytes, "readback size");
+    const VkExtent3D extent = bandwidth ? (VkExtent3D){bw_width, bw_height, 1} : (VkExtent3D){side, side, 1};
     const VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkImage images[2];
     VkDeviceMemory allocations[2];
@@ -20,7 +22,7 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
     for (int i = 0; i <= msaa; ++i) {
         VkImageCreateInfo info = {
             INIT(IMAGE_CREATE_INFO), .imageType=VK_IMAGE_TYPE_2D, .format=VK_FORMAT_R8G8B8A8_UNORM,
-            .extent={side, side, 1}, .mipLevels=1, .arrayLayers=1,
+            .extent=extent, .mipLevels=1, .arrayLayers=1,
             .samples=i ? VK_SAMPLE_COUNT_4_BIT : VK_SAMPLE_COUNT_1_BIT,
             .usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | (i ? 0 : VK_IMAGE_USAGE_TRANSFER_SRC_BIT)};
         VK(CreateImage(dev, &info, NULL, &images[i]));
@@ -40,9 +42,13 @@ static void check_rendering(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
         VK(CreateImageView(dev, &view, NULL, &views[i]));
     }
 
+    if (bandwidth)
+        check_bandwidth(get, instance, dev, queue, pool, cmd, output, mapped, images, views,
+                        msaa, compare, readback, timestamp_bits, timestamp_period);
+
     // Alternate empty and real resolves when available. Warm up each path ten times.
     const int paths = msaa ? 2 : 1;
-    for (int run = 0; run < (compare ? 110 * paths : 6); ++run) {
+    for (int run = 0; !bandwidth && run < (compare ? 110 * paths : 6); ++run) {
         const int resolve = msaa && (run & 1);
         VkCommandBufferBeginInfo begin = {INIT(COMMAND_BUFFER_BEGIN_INFO)};
         VK(BeginCommandBuffer(cmd, &begin));
